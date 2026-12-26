@@ -1,67 +1,39 @@
-import React from 'react'
-import { AiFillStepBackward } from "react-icons/ai";
-import { AiFillCaretLeft } from "react-icons/ai";
-import { AiFillCaretRight } from "react-icons/ai";
-import { AiFillStepForward } from "react-icons/ai";
-function Paginator({ totalPages, currentPage, fetchData }) {
-    const defaultBtn = "flex items-center justify-center border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-indigo-600 font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm";
-    const activeBtn = "flex items-center justify-center border border-indigo-600 bg-indigo-600 text-white font-medium rounded-lg transition-colors shadow-md";
-    const iconClass = "h-8 w-8 sm:h-10 sm:w-10 p-2";
-    const numClass = "h-8 w-8 sm:h-10 sm:w-10 flex items-center justify-center sm:text-lg";
+import { FiChevronLeft, FiChevronRight } from 'react-icons/fi'
+import { IconButton } from './ui/Button'
 
-    return (
-        <div className='flex flex-wrap items-center justify-center gap-2'>
-            <button className={defaultBtn} disabled={currentPage === 1} onClick={() => fetchData(1)}>
-                <AiFillStepBackward className={iconClass} />
-            </button>
-            <button className={defaultBtn} disabled={currentPage === 1} onClick={() => fetchData(currentPage - 1)}>
-                <AiFillCaretLeft className={iconClass} />
-            </button>
-
-            {currentPage - 2 >= 1 && (
-                <button className={`${defaultBtn} hidden sm:flex`} onClick={() => fetchData(1)}>
-                    <div className={numClass}>1</div>
-                </button>
-            )}
-            {currentPage - 3 >= 1 && (
-                <div className="hidden sm:flex items-center justify-center px-1 text-slate-400">
-                    ...
-                </div>
-            )}
-            {currentPage - 1 >= 1 && (
-                <button className={defaultBtn} onClick={() => fetchData(currentPage - 1)}>
-                    <div className={numClass}>{currentPage - 1}</div>
-                </button>
-            )}
-
-            <button className={activeBtn} disabled>
-                <div className={numClass}>{currentPage}</div>
-            </button>
-
-            {currentPage + 1 <= totalPages && (
-                <button className={defaultBtn} onClick={() => fetchData(currentPage + 1)}>
-                    <div className={numClass}>{currentPage + 1}</div>
-                </button>
-            )}
-            {currentPage + 3 <= totalPages && (
-                <div className="hidden sm:flex items-center justify-center px-1 text-slate-400">
-                    ...
-                </div>
-            )}
-            {currentPage + 2 <= totalPages && (
-                <button className={`${defaultBtn} hidden sm:flex`} onClick={() => fetchData(totalPages)}>
-                    <div className={numClass}>{totalPages}</div>
-                </button>
-            )}
-
-            <button className={defaultBtn} disabled={currentPage === totalPages} onClick={() => fetchData(currentPage + 1)}>
-                <AiFillCaretRight className={iconClass} />
-            </button>
-            <button className={defaultBtn} disabled={currentPage === totalPages} onClick={() => fetchData(totalPages)}>
-                <AiFillStepForward className={iconClass} />
-            </button>
-        </div>
-    )
+const pagesAround = (current, total) => {
+    const set = new Set([1, total, current - 1, current, current + 1].filter(p => p >= 1 && p <= total))
+    const sorted = [...set].sort((a, b) => a - b)
+    const out = []
+    sorted.forEach((p, i) => {
+        if (i && p - sorted[i - 1] > 1) out.push('gap-' + p)
+        out.push(p)
+    })
+    return out
 }
 
-export default Paginator
+export default function Paginator({ totalPages, currentPage, onChange }) {
+    if (!totalPages || totalPages < 2) return null
+    const item = 'grid place-items-center min-w-10 h-10 px-2 rounded-lg text-sm font-medium tnum transition-colors'
+    return (
+        <nav className="flex items-center justify-center gap-1" aria-label="Pagination">
+            <IconButton icon={FiChevronLeft} label="Previous page" disabled={currentPage <= 1} onClick={() => onChange(currentPage - 1)} />
+            {pagesAround(currentPage, totalPages).map(p =>
+                typeof p === 'string'
+                    ? <span key={p} className="w-6 text-center text-bone-dim" aria-hidden="true">…</span>
+                    : (
+                        <button
+                            type="button"
+                            key={p}
+                            onClick={() => onChange(p)}
+                            aria-current={p === currentPage ? 'page' : undefined}
+                            className={item + (p === currentPage ? ' bg-bone text-ink' : ' text-bone-muted hover:text-bone hover:bg-veil/[0.06]')}
+                        >
+                            {p}
+                        </button>
+                    )
+            )}
+            <IconButton icon={FiChevronRight} label="Next page" disabled={currentPage >= totalPages} onClick={() => onChange(currentPage + 1)} />
+        </nav>
+    )
+}

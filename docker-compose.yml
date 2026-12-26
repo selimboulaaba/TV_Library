@@ -1,0 +1,16 @@
+# Local MongoDB for development.
+# Use it when Atlas is unreachable (some networks block outbound port 27017).
+#   docker compose up -d        start (data persists in the "mongo-data" volume)
+#   docker compose down         stop
+services:
+  mongo:
+    image: mongo:7
+    container_name: tv-library-mongo
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongo-data:/data/db
+
+volumes:
+  mongo-data:

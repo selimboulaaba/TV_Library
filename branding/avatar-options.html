@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Avatar options · TV Library</title>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=League+Gothic&display=swap" rel="stylesheet" />
+<style>
+  :root { --ink:#0B0C10; --s1:#14161C; --s2:#1C1F27; --line:rgb(255 255 255 / .07); --bone:#ECEAE4; --muted:#A7A9B0; --dim:#7E818B; --amber:#F4B740; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--ink); color: var(--bone); font: 15px/1.5 "Hanken Grotesk", system-ui, sans-serif; padding: 40px 16px 80px; }
+  main { max-width: 1180px; margin: 0 auto; }
+  h1, h2 { font-family: "League Gothic", Impact, sans-serif; font-weight: 400; line-height: .95; padding-bottom: .1em; }
+  h1 { font-size: 64px; }
+  h2 { font-size: 36px; display: flex; align-items: baseline; gap: 12px; }
+  h2 small { font: 500 14px "Hanken Grotesk", sans-serif; color: var(--amber); }
+  p.lead { color: var(--muted); max-width: 70ch; margin-top: 8px; }
+  .bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px 0; margin: 20px 0 8px; background: var(--ink); border-bottom: 1px solid var(--line); }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 12px; height: 42px; padding: 0 16px; cursor: pointer; background: var(--amber); color: #1A1305; transition: transform .15s cubic-bezier(.23,1,.32,1); }
+  button:active { transform: scale(.97); }
+  button.ghost { background: rgb(255 255 255 / .1); color: var(--bone); }
+  #picked { color: var(--muted); }
+  #picked b { color: var(--amber); }
+  section.lib { margin-top: 48px; }
+  .about { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 24px; color: var(--muted); margin: 10px 0 18px; font-size: 14px; }
+  .about b { color: var(--bone); font-weight: 600; }
+  .styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+  .style { background: var(--s1); border-radius: 16px; padding: 14px; cursor: pointer; outline: 2px solid transparent; transition: outline-color .15s, background-color .15s; }
+  .style:hover { background: var(--s2); }
+  .style[aria-pressed="true"] { outline-color: var(--amber); }
+  .style header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+  .style header span { font-weight: 600; }
+  .style header em { font-style: normal; font-size: 12px; color: var(--dim); text-align: right; }
+  .row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+  .row > * { width: 100%; aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: var(--s2); display: block; }
+  .row > * > svg, .row img { width: 100%; height: 100%; display: block; }
+  body.square .row > * { border-radius: 16px; }
+  .row .you { outline: 2px solid var(--amber); outline-offset: 2px; }
+  .note { color: var(--dim); font-size: 13px; margin-top: 10px; }
+  .err { color: #FB7185; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Avatar options</h1>
+  <p class="lead">Every avatar is generated from a seed, so each person gets their own and can reroll a new one. The first circle in each row (amber ring) is generated from the name “selim”. DiceBear backgrounds are adjustable; the soft colours here are a suggestion. Click a style to pick it, hit Shuffle for new faces, then tell me the library and style.</p>
+
+  <div class="bar">
+    <button id="shuffle">Shuffle all</button>
+    <button class="ghost" id="round">Toggle square</button>
+    <button class="ghost" id="bg">Backgrounds: on</button>
+    <span id="picked">Nothing picked yet</span>
+  </div>
+
+  <section class="lib" id="dicebear">
+    <h2>DiceBear <small>recommended</small></h2>
+    <div class="about">
+      <div><b>What:</b> 30 styles, from illustrated people to robots, emoji and geometric marks.</div>
+      <div><b>How it runs:</b> generated in the browser from a seed with the JS library, so no external requests and nothing to host.</div>
+      <div><b>Reroll:</b> new seed, new avatar; we store only the seed and style on the user.</div>
+      <div><b>License:</b> varies per style; shown on each card (most are free, a few require credit).</div>
+    </div>
+    <div class="styles" data-lib="dicebear"><p class="note">Loading DiceBear…</p></div>
+  </section>
+
+  <section class="lib" id="boring">
+    <h2>Boring Avatars</h2>
+    <div class="about">
+      <div><b>What:</b> 6 abstract styles built from a colour palette; here using the app's own colours.</div>
+      <div><b>How it runs:</b> a small React component, generated in the browser.</div>
+      <div><b>Reroll:</b> new seed, new pattern.</div>
+      <div><b>License:</b> MIT.</div>
+    </div>
+    <div class="styles" data-lib="boring"><p class="note">Loading Boring Avatars…</p></div>
+  </section>
+
+  <section class="lib" id="robohash">
+    <h2>RoboHash</h2>
+    <div class="about">
+      <div><b>What:</b> 5 sets: robots, monsters, robot heads, cats and people.</div>
+      <div><b>How it runs:</b> images from robohash.org; every avatar is a request to their server.</div>
+      <div><b>Reroll:</b> new seed, new image.</div>
+      <div><b>License:</b> artwork CC-BY by several artists; credit required.</div>
+    </div>
+    <div class="styles" data-lib="robohash"></div>
+  </section>
+
+  <p class="note" style="margin-top:40px">Left out: Multiavatar (its API now requires a key) and Gravatar (needs an email and shows a grey default for most people).</p>
+</main>
+
+<script type="module">
+const COUNT = 6
+const rand = () => Math.random().toString(36).slice(2, 10)
+let seeds = ['selim', ...Array.from({ length: COUNT - 1 }, rand)]
+let picked = null
+let withBg = true
+// Soft backdrops so line-art styles (Notionists, Lorelei, Croodles) read on a dark UI.
+const BG = ['F4B740', 'FF9B85', '9DB9FF', '8FD9B6', 'F0A6D4', 'ECEAE4']
+const renderers = []
+
+const card = (lib, key, label, meta) => {
+  const el = document.createElement('div')
+  el.className = 'style'
+  el.setAttribute('role', 'button')
+  el.setAttribute('tabindex', '0')
+  el.setAttribute('aria-pressed', 'false')
+  el.dataset.pick = `${lib} / ${key}`
+  el.innerHTML = `<header><span>${label}</span><em>${meta || ''}</em></header><div class="row"></div>`
+  const choose = () => {
+    document.querySelectorAll('.style').forEach(s => s.setAttribute('aria-pressed', 'false'))
+    el.setAttribute('aria-pressed', 'true')
+    picked = el.dataset.pick
+    document.getElementById('picked').innerHTML = `Picked: <b>${picked}</b>`
+  }
+  el.addEventListener('click', choose)
+  el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose() } })
+  return el
+}
+
+const fillRow = (row, html) => {
+  row.innerHTML = seeds.map((s, i) => `<span class="${i === 0 ? 'you' : ''}" title="seed: ${s}">${html(s)}</span>`).join('')
+}
+
+// DiceBear: every style in the official collection, rendered locally.
+try {
+  const { createAvatar } = await import('https://cdn.jsdelivr.net/npm/@dicebear/core@9/+esm')
+  const collection = await import('https://cdn.jsdelivr.net/npm/@dicebear/collection@9/+esm')
+  const host = document.querySelector('[data-lib="dicebear"]')
+  host.innerHTML = ''
+  Object.entries(collection).filter(([, s]) => s && typeof s.create === 'function').forEach(([key, style]) => {
+    const name = key.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase())
+    const lic = style.meta?.license?.name
+    const by = style.meta?.creator
+    const el = card('DiceBear', key, name, [by, lic].filter(Boolean).join(' · '))
+    host.append(el)
+    const row = el.querySelector('.row')
+    const draw = () => fillRow(row, seed => createAvatar(style, { seed, size: 96, ...(withBg ? { backgroundColor: BG, backgroundType: ['solid'] } : {}) }).toString())
+    renderers.push(draw); draw()
+  })
+} catch (e) {
+  document.querySelector('[data-lib="dicebear"]').innerHTML = `<p class="note err">DiceBear failed to load: ${e.message}</p>`
+}
+
+// Boring Avatars: React component rendered to static SVG, in the app's palette.
+try {
+  const React = (await import('https://esm.sh/react@18.3.1')).default
+  const { renderToStaticMarkup } = await import('https://esm.sh/react-dom@18.3.1/server')
+  const Avatar = (await import('https://esm.sh/boring-avatars@1.11.2?deps=react@18.3.1')).default
+  const colors = ['#F4B740', '#FF6B4A', '#6E9BFF', '#4CC38A', '#E879B9']
+  const host = document.querySelector('[data-lib="boring"]')
+  host.innerHTML = ''
+  ;['marble', 'beam', 'pixel', 'sunset', 'ring', 'bauhaus'].forEach(variant => {
+    const el = card('Boring Avatars', variant, variant[0].toUpperCase() + variant.slice(1), 'MIT')
+    host.append(el)
+    const row = el.querySelector('.row')
+    const draw = () => fillRow(row, seed => renderToStaticMarkup(React.createElement(Avatar, { name: seed, variant, colors, size: 96, square: true })))
+    renderers.push(draw); draw()
+  })
+} catch (e) {
+  document.querySelector('[data-lib="boring"]').innerHTML = `<p class="note err">Boring Avatars failed to load: ${e.message}</p>`
+}
+
+// RoboHash: hosted images.
+{
+  const host = document.querySelector('[data-lib="robohash"]')
+  ;[['set1', 'Robots'], ['set2', 'Monsters'], ['set3', 'Robot heads'], ['set4', 'Cats'], ['set5', 'People']].forEach(([set, label]) => {
+    const el = card('RoboHash', set, label, 'CC-BY, credit required')
+    host.append(el)
+    const row = el.querySelector('.row')
+    const draw = () => fillRow(row, seed => `<img loading="lazy" alt="" src="https://robohash.org/${encodeURIComponent(seed)}?set=${set}&size=96x96&bgset=bg2">`)
+    renderers.push(draw); draw()
+  })
+}
+
+document.getElementById('shuffle').addEventListener('click', () => {
+  seeds = ['selim', ...Array.from({ length: COUNT - 1 }, rand)]
+  renderers.forEach(r => r())
+})
+document.getElementById('bg').addEventListener('click', (e) => {
+  withBg = !withBg
+  e.currentTarget.textContent = `Backgrounds: ${withBg ? 'on' : 'off'}`
+  renderers.forEach(r => r())
+})
+document.getElementById('round').addEventListener('click', () => {
+  document.body.classList.toggle('square')
+})
+</script>
+</body>
+</html>

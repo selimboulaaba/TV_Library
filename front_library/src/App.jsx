@@ -1,53 +1,45 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import "./App.css";
-import AddLibrary from "./pages/AddLibrary";
-import NotFound from "./pages/NotFound";
-import Library from "./pages/Library";
-import NavBar from "./components/NavBar";
-import Show from "./pages/Show";
-import Login from "./pages/Login";
-import Register from "./pages/Register";
-import PrivateRoute from "./components/PrivateRoute";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { LibraryProvider } from './lib/library'
+import { getUserId } from './lib/auth'
+import AppShell from './components/AppShell'
+import Home from './pages/Home'
+import Library from './pages/Library'
+import Discover from './pages/Discover'
+import Title from './pages/Title'
+import { Login, Register } from './pages/Auth'
+import NotFound from './pages/NotFound'
 
-function App() {
-  return (
-    <BrowserRouter>
-      <div className="flex flex-col min-h-screen">
-        <NavBar />
-        <div className="flex-1">
-          <Routes>
-            <Route path="login" element={<Login />} />
-            <Route path="register" element={<Register />} />
-            <Route
-              path="search"
-              element={
-                <PrivateRoute>
-                  <AddLibrary />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path="/:type/:id"
-              element={
-                <PrivateRoute>
-                  <Show />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path=""
-              element={
-                <PrivateRoute>
-                  <Library />
-                </PrivateRoute>
-              }
-            />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-        </div>
-      </div>
-    </BrowserRouter>
-  );
+function RequireUser({ children }) {
+    const location = useLocation()
+    if (!getUserId()) return <Navigate to="/login" replace state={{ from: location }} />
+    return <LibraryProvider>{children}</LibraryProvider>
 }
 
-export default App;
+// Old "search" links keep working.
+function LegacySearch() {
+    const { search } = useLocation()
+    const params = new URLSearchParams(search)
+    const next = new URLSearchParams()
+    if (params.get('q')) next.set('q', params.get('q'))
+    if (params.get('mediaType') === 'tv') next.set('type', 'tv')
+    return <Navigate to={`/discover${next.toString() ? '?' + next : ''}`} replace />
+}
+
+export default function App() {
+    return (
+        <BrowserRouter>
+            <Routes>
+                <Route path="login" element={<Login />} />
+                <Route path="register" element={<Register />} />
+                <Route element={<RequireUser><AppShell /></RequireUser>}>
+                    <Route index element={<Home />} />
+                    <Route path="library" element={<Library />} />
+                    <Route path="discover" element={<Discover />} />
+                    <Route path="search" element={<LegacySearch />} />
+                    <Route path=":type/:id" element={<Title />} />
+                </Route>
+                <Route path="*" element={<NotFound />} />
+            </Routes>
+        </BrowserRouter>
+    )
+}

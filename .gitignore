@@ -1,0 +1,10 @@
+# Local agent tooling and per-machine settings
+.claude/
+.impeccable/config.local.json
+.impeccable/hook.cache.json
+.impeccable/reference/
+
+# Environment files (examples are committed as .env.example)
+.env
+.env.*
+!.env.example

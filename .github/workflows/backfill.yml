@@ -1,0 +1,37 @@
+# One-time data backfill for titles saved before the redesign.
+# Run it from GitHub: Actions → "Backfill library data" → Run workflow.
+# Leave "apply" unticked first to see a dry run in the log, then run it again with "apply" ticked.
+#
+# Needs two repository secrets (Settings → Secrets and variables → Actions):
+#   MONGO_URI   the Atlas connection string (same value as on Vercel)
+#   TMDB_TOKEN  the TMDB Read Access Token (same value as VITE_TOKEN_TMDB)
+name: Backfill library data
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Write the changes (unticked = dry run)
+        type: boolean
+        default: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: back_library
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: back_library/package-lock.json
+      - run: npm ci --omit=dev
+      - name: Backfill ${{ inputs.apply && '(apply)' || '(dry run)' }}
+        run: node scripts/backfill.mjs --atlas ${{ inputs.apply && '--apply' || '' }}
+        env:
+          MONGO_URI_ATLAS: ${{ secrets.MONGO_URI }}
+          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}

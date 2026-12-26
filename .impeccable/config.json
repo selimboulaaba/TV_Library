@@ -1,0 +1,21 @@
+{
+  "hook": {
+    "enabled": true,
+    "limits": {
+      "maxFindings": 5,
+      "maxChars": 8000
+    }
+  },
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-font",
+        "value": "grotesk\",system-ui,sans-serif",
+        "createdAt": "2026-12-26T22:08:14.071Z",
+        "reason": "Claude: false positive; the value is the tail of the CSS shorthand 'font: 15px/1.5 \"Hanken Grotesk\", system-ui, sans-serif', and Hanken Grotesk is the documented UI face in DESIGN.md"
+      }
+    ]
+  }
+}

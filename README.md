@@ -8,11 +8,22 @@
 
 ## Features
 
-- Add or remove movies and TV shows to your watchlist.
-- Filter by genre and release date.
-- Track progress by status (e.g., WATCHING, COMPLETED, PLAN TO WATCH)
-- Fully responsive design, optimized for both desktop and mobile.
+- **Home** opens on what you're watching: the latest in-progress title with "Next episode", then shelves for Continue watching, Up next, Waiting for new episodes, Recently finished, and Trending this week. Each shelf is ordered by most recently updated.
+- **Library** with status tabs and counts, search, movie/series filter, genre filter, six sort orders (by status then recent, recently updated, recently added, title, release date, TMDB rating), and a grid or list view (the choice is remembered). The default sort groups the page by status.
+- **Update in place**: every poster has quick actions (next episode, change status, remove). The list view edits status inline. Every change or removal can be undone from its toast.
+- **Progress tracking**: season/episode steppers bounded by TMDB episode counts. "Next episode" rolls over into the next season and marks a series completed after its last episode.
+- **Discover**: live TMDB search across movies and series, one-tap add to any status, and badges on titles already in your library.
+- **Title pages**: trailer, certification, seasons, cast, where to watch (via JustWatch, for your region), and similar titles.
+- Responsive, with a side rail on desktop and a bottom bar on phones. Keyboard accessible, and respects reduced motion.
 - Powered by the [TMDB API](https://www.themoviedb.org/documentation/api).
+
+## Environment
+
+Frontend (`front_library/.env`): `VITE_BACK_URL` (API base URL), `VITE_TOKEN_TMDB` (TMDB read access token). Optional: `VITE_TMDB_URL`, `VITE_TMDB_IMG` to point at a different TMDB host.
+
+Backend (`back_library/.env`): `MONGO_URI`, `FRONT_URL` (CORS origin).
+
+Passwords are hashed with scrypt. Older plain-text passwords keep working and are re-hashed on the user's next sign-in.
 
 ## Technologies Used
 

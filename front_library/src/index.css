@@ -1,23 +1,217 @@
-/* eslint-disable react/no-unknown-property */
-/* stylelint-disable at-rule-no-unknown */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-@layer utilities {
-    .glass-panel {
-        @apply bg-white/70 backdrop-blur-md border border-slate-200 shadow-xl;
-    }
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --rail-w: 15rem;
+
+  /* Dark (default): a blue-black room where the artwork is the light. */
+  --ink: 11 12 16;
+  --ink-800: 20 22 28;
+  --ink-700: 28 31 39;
+  --ink-600: 39 43 53;
+  --ink-500: 54 59 71;
+  --raised: 28 31 39;
+  --bone: 236 234 228;
+  --bone-muted: 167 169 176;
+  --bone-dim: 126 129 139;
+  --veil: 255 255 255;
+  --marquee: 244 183 64;
+  --marquee-hover: 248 200 102;
+  --marquee-ink: 26 19 5;
+  --accent-text: 244 183 64;
+  --ring: 244 183 64;
+  --danger: 251 113 133;
+  --st-watching: 255 107 74;
+  --st-towatch: 110 155 255;
+  --st-waiting: 232 121 185;
+  --st-completed: 76 195 138;
+  --st-dropped: 139 143 153;
+  --sh: 1;
+  --dim: 0.55;
+  /* Overlays on artwork stay dark in both themes */
+  --scrim: 11 12 16;
+  --on-scrim: 236 234 228;
+  color-scheme: dark;
 }
 
-body {
-    background-color: #f8fafc; /* slate-50 */
-    color: #0f172a; /* slate-900 */
-    font-family: 'Inter', sans-serif;
-    -webkit-font-smoothing: antialiased;
+/* Light: daylight on the same shelf. Text and marks deepen to keep contrast. */
+:root[data-theme="light"] {
+  --ink: 243 244 247;
+  --ink-800: 255 255 255;
+  --ink-700: 233 235 240;
+  --ink-600: 218 221 228;
+  --ink-500: 196 200 209;
+  --raised: 255 255 255;
+  --bone: 17 18 23;
+  --bone-muted: 72 75 86;
+  --bone-dim: 96 99 112;
+  --veil: 15 18 32;
+  --accent-text: 150 98 0;
+  --ring: 176 116 20;
+  --danger: 190 18 60;
+  --st-watching: 214 70 36;
+  --st-towatch: 44 96 212;
+  --st-waiting: 186 50 137;
+  --st-completed: 22 135 82;
+  --st-dropped: 106 111 122;
+  --sh: 0.3;
+  --dim: 0.72;
+  color-scheme: light;
 }
 
-.popup-overlay {
-    background: rgba(255, 255, 255, 0.85);
-    backdrop-filter: blur(4px);
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-ink text-bone font-sans antialiased;
+    font-feature-settings: "ss01", "cv11";
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: rgb(var(--marquee) / 0.35);
+    color: rgb(var(--bone));
+  }
+
+  :focus-visible {
+    outline: 2px solid rgb(var(--ring));
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  input,
+  select,
+  textarea {
+    caret-color: rgb(var(--ring));
+  }
+
+  a {
+    text-underline-offset: 0.2em;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  /* Thin, quiet scrollbars that belong to the palette */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--ink-500)) transparent;
+  }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgb(var(--ink-600)); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb:hover { background: rgb(var(--ink-500)); border: 3px solid transparent; background-clip: content-box; }
+
+  input[type="search"]::-webkit-search-cancel-button { display: none; }
+}
+
+@layer components {
+  /* League Gothic sits tight (0.92), so descenders (g, y) and accents (ō) overhang
+     the line box. Padding gives them room inside any overflow-hidden ancestor
+     (truncate, line-clamp) without loosening the leading between lines. */
+  .display {
+    @apply font-display font-normal leading-[0.92];
+    letter-spacing: 0.005em;
+    padding-block: 0.08em 0.12em;
+  }
+
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .skeleton {
+    @apply bg-ink-700 relative overflow-hidden;
+  }
+  .skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, rgb(var(--veil) / 0.05), transparent);
+    animation: shimmer 1.4s infinite;
+  }
+
+  .no-scrollbar { scrollbar-width: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+}
+
+@keyframes shimmer {
+  100% { transform: translateX(100%); }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+@keyframes fade {
+  from { opacity: 0; }
+}
+
+@keyframes pop {
+  from { opacity: 0; transform: scale(0.96); }
+}
+
+.enter { animation: rise 320ms var(--ease-out) both; }
+.menu-pop { animation: pop 160ms var(--ease-out) both; }
+.fade-in { animation: fade 400ms ease both; }
+
+/* Signature move: the tile under the pointer grows, its neighbours step back.
+   On touch screens actions stay visible because there is no hover to reveal them. */
+.tile-action { transition: opacity 150ms ease, transform 160ms var(--ease-out); }
+.tile-info { opacity: 0; transition: opacity 180ms ease, transform 220ms var(--ease-out); transform: translateY(6px); }
+.tile:focus-within .tile-frame { box-shadow: 0 0 0 2px rgb(var(--ring)), 0 16px 32px -12px rgb(0 0 0 / calc(0.9 * var(--sh))); }
+.tile:focus-within .tile-info { opacity: 1; transform: none; }
+@media (hover: hover) and (pointer: fine) {
+  .tile-action { opacity: 0.8; }
+  .tile:hover .tile-action,
+  .tile:focus-within .tile-action,
+  .tile-action[aria-expanded="true"] { opacity: 1; }
+  .tile:hover .tile-frame,
+  .tile:focus-within .tile-frame { transform: scale(1.04); box-shadow: 0 0 0 2px rgb(var(--ring)), 0 16px 32px -12px rgb(0 0 0 / calc(0.9 * var(--sh))); }
+  .tile:hover .tile-info { opacity: 1; transform: none; }
+  .tile-group .tile-frame { transition: transform 200ms var(--ease-out), opacity 200ms ease, box-shadow 200ms ease; }
+  .tile-group:has(.tile:hover) .tile:not(:hover) .tile-frame { opacity: var(--dim); }
+}
+
+/* Backdrops fade in once loaded instead of popping */
+.img-fade { opacity: 0; transition: opacity 400ms ease; }
+.img-fade[data-loaded="true"] { opacity: 1; }
+
+/* Toasts */
+.Toastify__toast-container { width: auto; min-width: 320px; max-width: min(440px, calc(100vw - 24px)); }
+.Toastify__toast {
+  background: rgb(var(--raised));
+  color: rgb(var(--bone));
+  border-radius: 14px;
+  box-shadow: 0 12px 32px -8px rgb(0 0 0 / calc(0.6 * var(--sh))), 0 0 0 1px rgb(var(--veil) / 0.06);
+  font-family: "Hanken Grotesk", system-ui, sans-serif;
+  font-size: 14px;
+  min-height: 52px;
+  padding: 8px 12px;
+}
+.Toastify__toast-icon { width: 18px; }
+.Toastify__close-button { color: rgb(var(--bone-muted)); opacity: 1; align-self: center; }
+.Toastify__progress-bar { height: 2px; }
+.Toastify__progress-bar--success, .Toastify__progress-bar--default { background: rgb(var(--marquee)); }
+.Toastify__toast-container--bottom-center { bottom: max(1rem, env(safe-area-inset-bottom)); }
+@media (max-width: 1023px) {
+  .Toastify__toast-container--bottom-center { bottom: calc(4.75rem + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 480px) {
+  .Toastify__toast-container { left: 12px; right: 12px; transform: none; min-width: 0; max-width: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
 }
