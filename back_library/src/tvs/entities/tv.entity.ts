@@ -10,6 +10,14 @@ const episodeRef = new mongoose.Schema({
     airDate: String,
 }, { _id: false });
 
+// Where the in-app player stopped: the movie, or one episode ("S02E06"), in seconds.
+const playbackRef = new mongoose.Schema({
+    at: String,
+    position: Number,
+    duration: Number,
+    updatedAt: Date,
+}, { _id: false });
+
 export const tvSchema = new mongoose.Schema({
     title: { type: String, required: true },
     description: { type: String, required: false, default: '' },
@@ -34,6 +42,7 @@ export const tvSchema = new mongoose.Schema({
     upNext: { type: episodeRef, required: false, default: null },     // the episode after the user's pauseAt
     newEpisodes: { type: Boolean, required: false, default: false },  // set when Waiting → Up next
     airCheckedAt: { type: Date, required: false, default: null },
+    playback: { type: playbackRef, required: false, default: null },
 }, { timestamps: true });
 
 tvSchema.index({ userId: 1, tmdbId: 1, type: 1 });
@@ -44,6 +53,13 @@ export interface EpisodeRef {
     episode: number;
     name?: string;
     airDate?: string;
+}
+
+export interface Playback {
+    at: string;
+    position: number;
+    duration: number;
+    updatedAt?: Date;
 }
 
 export interface Tv extends Document {
@@ -68,6 +84,7 @@ export interface Tv extends Document {
     upNext?: EpisodeRef | null;
     newEpisodes?: boolean;
     airCheckedAt?: Date | null;
+    playback?: Playback | null;
     createdAt?: Date;
     updatedAt?: Date;
 }

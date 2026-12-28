@@ -25,5 +25,10 @@
                 "Access-Control-Allow-Origin": "*"
             }
         }
-    ]
+    ],
+    "git": {
+        "deploymentEnabled": {
+            "local-streaming": false
+        }
+    }
 }

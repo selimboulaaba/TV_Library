@@ -161,6 +161,24 @@
 .menu-pop { animation: pop 160ms var(--ease-out) both; }
 .fade-in { animation: fade 400ms ease both; }
 
+/* Accordion: the panel's height eases open and shut (grid rows 0fr ↔ 1fr),
+   and the content fades and slides in step, a beat behind on open. */
+.accordion-panel { transition: grid-template-rows 340ms var(--ease-out); }
+.accordion-content { transition: opacity 220ms ease, transform 280ms var(--ease-out); }
+.accordion-panel.grid-rows-\[1fr\] .accordion-content { transition-delay: 60ms; }
+@media (prefers-reduced-motion: reduce) {
+  .accordion-panel, .accordion-content { transition: none; }
+}
+
+/* Shelves scroll by dragging with the mouse. While dragging, text and images
+   don't select and hover effects pause, so the row moves cleanly. */
+@media (hover: hover) and (pointer: fine) {
+  .drag-scroll { cursor: grab; }
+}
+.drag-scroll.is-dragging { cursor: grabbing; user-select: none; }
+.drag-scroll.is-dragging * { pointer-events: none; }
+.drag-scroll img { -webkit-user-drag: none; user-select: none; }
+
 /* Signature move: the tile under the pointer grows, its neighbours step back.
    On touch screens actions stay visible because there is no hover to reveal them. */
 .tile-action { transition: opacity 150ms ease, transform 160ms var(--ease-out); }

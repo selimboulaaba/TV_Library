@@ -1,0 +1,445 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { FiArrowLeft, FiCheck, FiChevronLeft, FiChevronRight, FiPlus, FiRotateCcw, FiShield, FiActivity } from 'react-icons/fi'
+import { getOwnedTitle } from '../lib/api'
+import { getDetails, getSeason, img, toLibraryPayload } from '../lib/tmdb'
+import { clock, formatEpisode, nextEpisode, parseEpisode, releaseDate, resumePoint, runtime, shortDate, timeLeft } from '../lib/format'
+import { useLibrary } from '../lib/library'
+import { notify } from '../lib/notify'
+import { SOURCES, getPreferredSource, getShield, readPlayerMessage, setPreferredSource, setShield, sourceUrl } from '../lib/sources'
+import Button from '../components/ui/Button'
+import Heading from '../components/ui/Heading'
+import Select from '../components/ui/Select'
+import EmptyState from '../components/EmptyState'
+
+// Without allow-popups / allow-top-navigation the player can't open ad tabs or
+// send this page elsewhere. A few players refuse to run sandboxed.
+const SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-presentation'
+const SAVE_EVERY = 15 // seconds of playback between saves
+const FINISHED = 0.95 // share of the runtime that counts as watched (credits)
+
+const today = () => new Date().toISOString().slice(0, 10)
+const isAfter = (a, b) => a.season > b.season || (a.season === b.season && a.episode > b.episode)
+const sameEp = (a, b) => a && b && a.season === b.season && a.episode === b.episode
+
+function ProgressBar({ value, className = '' }) {
+    return (
+        <span className={'block h-1 rounded-full bg-veil/15 overflow-hidden ' + className} aria-hidden="true">
+            <span className="block h-full rounded-full bg-marquee" style={{ width: `${Math.min(100, Math.max(2, value * 100))}%` }} />
+        </span>
+    )
+}
+
+// One season's episodes: stills, watched marks, where you stopped, what hasn't aired.
+function EpisodeList({ tmdbId, seasons, current, watchedUpTo, playback, onPick }) {
+    const [season, setSeason] = useState(current.season)
+    const [data, setData] = useState(null)
+    const listRef = useRef(null)
+
+    useEffect(() => { setSeason(current.season) }, [current.season])
+    useEffect(() => {
+        let alive = true
+        setData(null)
+        getSeason(tmdbId, season).then(d => alive && setData(d)).catch(() => alive && setData({ episodes: [] }))
+        return () => { alive = false }
+    }, [tmdbId, season])
+
+    // Keep the playing episode in view when the list loads or the episode changes.
+    useEffect(() => {
+        listRef.current?.querySelector('[data-current="true"]')?.scrollIntoView({ block: 'nearest' })
+    }, [data, current.episode])
+
+    const episodes = data?.episodes || []
+    const watchedCount = episodes.filter(e => watchedUpTo && !isAfter({ season, episode: e.episode_number }, watchedUpTo)).length
+    const saved = parseEpisode(playback?.at)
+
+    return (
+        <section className="flex flex-col min-h-0 rounded-2xl bg-ink-800 lg:h-full" aria-label="Episodes">
+            <div className="flex items-center gap-3 p-3 border-b border-veil/[0.06]">
+                <Select
+                    label="Season" size="sm" className="flex-1 min-w-0"
+                    value={season}
+                    onChange={setSeason}
+                    options={seasons.map(s => ({ value: s.season_number, label: s.name, hint: `${s.episode_count} ep` }))}
+                />
+                {episodes.length > 0 && <span className="shrink-0 text-[13px] text-bone-dim tnum">{watchedCount}/{episodes.length} watched</span>}
+            </div>
+            <ol ref={listRef} className="flex-1 min-h-0 overflow-y-auto p-2 max-h-[60svh] lg:max-h-none">
+                {!data && Array.from({ length: 6 }, (_, i) => (
+                    <li key={i} className="flex gap-3 p-2"><span className="skeleton w-28 aspect-video rounded-lg shrink-0" /><span className="flex-1"><span className="skeleton block h-4 w-3/4 rounded" /><span className="skeleton block h-3 w-1/3 rounded mt-2" /></span></li>
+                ))}
+                {episodes.map(e => {
+                    const ep = { season, episode: e.episode_number }
+                    const isCurrent = sameEp(ep, current)
+                    const watched = watchedUpTo && !isAfter(ep, watchedUpTo)
+                    const unaired = e.air_date ? e.air_date > today() : true
+                    const partial = sameEp(ep, saved) && playback.duration > 0 ? playback.position / playback.duration : 0
+                    return (
+                        <li key={e.id}>
+                            <button
+                                type="button"
+                                data-current={isCurrent}
+                                disabled={unaired && !isCurrent}
+                                onClick={() => onPick(ep)}
+                                aria-current={isCurrent ? 'true' : undefined}
+                                className={'w-full flex gap-3 p-2 rounded-xl text-left transition-colors disabled:opacity-45 ' + (isCurrent ? 'bg-veil/[0.09] ring-1 ring-marquee/60' : 'hover:bg-veil/[0.05]')}
+                            >
+                                <span className="relative w-28 aspect-video rounded-lg overflow-hidden bg-ink-700 shrink-0">
+                                    {e.still_path && <img src={img(e.still_path, 'w300')} alt="" loading="lazy" className="w-full h-full object-cover" />}
+                                    {watched && !isCurrent && (
+                                        <span className="absolute inset-0 grid place-items-center bg-scrim/55"><FiCheck className="w-5 h-5 text-on-scrim" aria-hidden="true" /></span>
+                                    )}
+                                    {isCurrent && <span className="absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold bg-marquee text-marquee-ink">Playing</span>}
+                                    {partial > 0 && <ProgressBar value={partial} className="absolute inset-x-1.5 bottom-1.5" />}
+                                </span>
+                                <span className="flex-1 min-w-0 py-0.5">
+                                    <span className="block text-[14px] font-medium text-bone leading-snug line-clamp-2">
+                                        <span className="tnum text-bone-dim mr-1.5">{e.episode_number}.</span>{e.name}
+                                    </span>
+                                    <span className="mt-1 block text-[12px] text-bone-dim tnum">
+                                        {unaired
+                                            ? (e.air_date ? `Airs ${shortDate(e.air_date)}` : 'Date TBA')
+                                            : [e.runtime ? runtime(e.runtime) : null, watched ? 'Watched' : partial > 0 ? timeLeft(playback.position, playback.duration) : shortDate(e.air_date)].filter(Boolean).join(' · ')}
+                                    </span>
+                                </span>
+                            </button>
+                        </li>
+                    )
+                })}
+                {data && !episodes.length && <li className="p-4 text-sm text-bone-dim">No episode list for this season.</li>}
+            </ol>
+        </section>
+    )
+}
+
+// Previous / next with the episode's name, so you know where the button goes.
+function StepButton({ dir, target, names, onClick }) {
+    const Icon = dir === 'prev' ? FiChevronLeft : FiChevronRight
+    const name = target && names[`${target.season}:${target.episode}`]
+    return (
+        <button
+            type="button"
+            disabled={!target}
+            onClick={onClick}
+            className={'group flex items-center gap-3 min-w-0 flex-1 rounded-xl bg-veil/[0.06] hover:bg-veil/[0.1] px-3 py-2.5 transition-colors disabled:opacity-40 disabled:pointer-events-none ' + (dir === 'next' ? 'flex-row-reverse text-right' : 'text-left')}
+        >
+            <Icon className="w-5 h-5 shrink-0 text-bone-muted group-hover:text-bone transition-colors" aria-hidden="true" />
+            <span className="min-w-0">
+                <span className="block text-[12px] text-bone-dim">{dir === 'prev' ? 'Previous' : 'Next'}{target ? ` · ${formatEpisode(target)}` : ''}</span>
+                <span className="block text-[14px] font-medium text-bone truncate">{target ? name || `Episode ${target.episode}` : dir === 'prev' ? 'Start of the series' : 'Last episode'}</span>
+            </span>
+        </button>
+    )
+}
+
+export default function Watch() {
+    const { id, type } = useParams()
+    const [params, setParams] = useSearchParams()
+    const navigate = useNavigate()
+    const { add, savePlayback, changed } = useLibrary()
+    const [details, setDetails] = useState(null)
+    const [doc, setDoc] = useState(undefined) // undefined while loading, null when not in the library
+    const [error, setError] = useState(false)
+    const [sourceId, setSourceId] = useState(getPreferredSource)
+    const [shield, setShieldState] = useState(getShield)
+    const [start, setStart] = useState(null) // seconds the player opens at; null until decided
+    const [live, setLive] = useState(null) // { time, duration } reported by the player
+    const [finished, setFinished] = useState(false)
+    const [names, setNames] = useState({})
+
+    const valid = type === 'MOVIE' || type === 'TV_SERIE'
+    const isSeries = type === 'TV_SERIE'
+
+    useEffect(() => {
+        if (!valid) return
+        getDetails(id, type).then(setDetails).catch(() => setError(true))
+        getOwnedTitle(id, type).then(d => setDoc(d && d._id ? d : null)).catch(() => setDoc(null))
+    }, [id, type, valid])
+
+    useEffect(() => {
+        if (details) document.title = `Watch ${details.title || details.name} · TV Library`
+    }, [details])
+
+    // Leaving the page refreshes Home and the library with the saved position.
+    useEffect(() => () => changed(), [changed])
+
+    const seasons = useMemo(() => (details?.seasons || []).filter(s => s.season_number > 0 && s.episode_count > 0), [details])
+    const watchedUpTo = parseEpisode(doc?.pauseAt)
+
+    // Which episode: the URL, else one you stopped partway through, else the one
+    // after the last you watched, else the first.
+    const current = useMemo(() => {
+        if (!isSeries) return null
+        if (params.get('s') && params.get('e')) return { season: Number(params.get('s')), episode: Number(params.get('e')) }
+        const partway = parseEpisode(resumePoint(doc, doc?.playback?.at || '') ? doc.playback.at : '')
+        if (partway) return partway
+        if (watchedUpTo) return nextEpisode(doc.pauseAt, details?.seasons) || watchedUpTo
+        return { season: seasons[0]?.season_number || 1, episode: 1 }
+    }, [isSeries, params, doc, watchedUpTo, details, seasons])
+
+    // Pin the chosen episode in the URL, so saving progress (which changes the
+    // library entry) never moves the player to another episode by itself.
+    useEffect(() => {
+        if (isSeries && details && doc !== undefined && current && !(params.get('s') && params.get('e'))) {
+            setParams({ s: String(current.season), e: String(current.episode) }, { replace: true })
+        }
+    }, [isSeries, details, doc, current, params, setParams])
+
+    const at = current ? formatEpisode(current) : ''
+    const prev = useMemo(() => {
+        if (!current) return null
+        if (current.episode > 1) return { season: current.season, episode: current.episode - 1 }
+        const p = seasons.find(s => s.season_number === current.season - 1)
+        return p ? { season: p.season_number, episode: p.episode_count } : null
+    }, [current, seasons])
+    const next = useMemo(() => (current ? nextEpisode(at, details?.seasons) : null), [current, at, details])
+
+    // Names for the previous/next buttons and the title line.
+    useEffect(() => {
+        if (!isSeries || !current) return
+        const wanted = [...new Set([current, prev, next].filter(Boolean).map(e => e.season))].filter(s => !(`${s}:loaded` in names))
+        wanted.forEach(s => getSeason(id, s).then(d => setNames(n => ({
+            ...n, [`${s}:loaded`]: true,
+            ...Object.fromEntries((d.episodes || []).map(e => [`${s}:${e.episode_number}`, e.name])),
+        }))).catch(() => {}))
+    }, [isSeries, id, current, prev, next]) // eslint-disable-line react-hooks/exhaustive-deps
+
+    const source = SOURCES.find(s => s.id === sourceId) || SOURCES[0]
+
+    // New episode (or the library entry arriving): open at the saved spot, if any.
+    useEffect(() => {
+        if (doc === undefined) return
+        setStart(resumePoint(doc, at)?.position || 0)
+        setLive(null)
+        setFinished(false)
+    }, [at, doc === undefined]) // eslint-disable-line react-hooks/exhaustive-deps
+
+    const docRef = useRef(doc); docRef.current = doc
+    const finishedRef = useRef(false); finishedRef.current = finished
+    const lastSaved = useRef(0)
+    const liveRef = useRef(null)
+
+    const save = useCallback(async (time, duration) => {
+        const d = docRef.current
+        if (!d || !(duration > 0) || time < 5) return
+        lastSaved.current = time
+        const changes = { playback: { at, position: time, duration } }
+        if (!isSeries) changes.pauseAt = clock(time)
+        if (d.status !== 'WATCHING' && d.status !== 'COMPLETED' && time >= 60) changes.status = 'WATCHING'
+        const show = await savePlayback(d, changes)
+        if (show) setDoc(show)
+    }, [at, isSeries, savePlayback])
+
+    // Reaching the credits: an episode counts as watched; a movie asks.
+    const finish = useCallback(async () => {
+        finishedRef.current = true
+        setFinished(true)
+        const d = docRef.current
+        if (!d || !isSeries) return
+        const watched = parseEpisode(d.pauseAt)
+        const changes = { playback: null }
+        if (!watched || isAfter(current, watched)) changes.pauseAt = at
+        if (d.status !== 'WATCHING') changes.status = 'WATCHING'
+        const show = await savePlayback(d, changes)
+        if (show) { setDoc(show); if (changes.pauseAt) notify(`${at.replace('E', ' · E')} marked as watched`) }
+    }, [at, current, isSeries, savePlayback])
+
+    // Listen to the player. Only one player is on the page, and nested player
+    // frames post from deeper windows, so any message from another window counts.
+    useEffect(() => {
+        const onMessage = (e) => {
+            if (e.source === window) return
+            const m = readPlayerMessage(e.data)
+            if (!m) return
+            const prevLive = liveRef.current || {}
+            const time = Number.isFinite(m.time) && m.time >= 0 ? m.time : prevLive.time
+            const duration = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : prevLive.duration
+            liveRef.current = { time, duration }
+            setLive(liveRef.current)
+            if (!(duration > 0) || !Number.isFinite(time)) return
+            if (m.ended || (duration > 300 && time / duration >= FINISHED)) { if (!finishedRef.current) finish(); return }
+            if (Math.abs(time - lastSaved.current) >= SAVE_EVERY) save(time, duration)
+        }
+        window.addEventListener('message', onMessage)
+        return () => window.removeEventListener('message', onMessage)
+    }, [save, finish])
+
+    // Save when the tab is hidden or the page closes, not just every 15 s.
+    useEffect(() => {
+        const flush = () => { const l = liveRef.current; if (l?.duration && !finishedRef.current && Math.abs(l.time - lastSaved.current) >= 3) save(l.time, l.duration) }
+        const onHide = () => document.visibilityState === 'hidden' && flush()
+        document.addEventListener('visibilitychange', onHide)
+        return () => { document.removeEventListener('visibilitychange', onHide); flush() }
+    }, [save])
+
+    const goTo = useCallback((ep) => {
+        const l = liveRef.current
+        if (l?.duration && !finishedRef.current) save(l.time, l.duration)
+        liveRef.current = null
+        lastSaved.current = 0
+        setParams({ s: String(ep.season), e: String(ep.episode) }, { replace: true })
+    }, [save, setParams])
+
+    // Shift+N / Shift+P step through episodes.
+    useEffect(() => {
+        if (!isSeries) return
+        const onKey = (e) => {
+            if (!e.shiftKey || e.target.closest?.('input, textarea, [role="listbox"]')) return
+            if (e.key === 'N' && next) goTo(next)
+            if (e.key === 'P' && prev) goTo(prev)
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+    }, [isSeries, next, prev, goTo])
+
+    const pickSource = (value) => {
+        // Carry the current position over to the new server when it can resume.
+        const l = liveRef.current
+        if (l?.time > 30) setStart(l.time)
+        setSourceId(value)
+        setPreferredSource(value)
+    }
+    const toggleShield = () => setShieldState(on => { setShield(!on); return !on })
+
+    const addToLibrary = async () => {
+        const show = await add(toLibraryPayload(details, type), 'WATCHING')
+        if (show) setDoc(show)
+    }
+    const markMovieWatched = async () => {
+        const show = await savePlayback(doc, { status: 'COMPLETED', playback: null, pauseAt: '' })
+        if (show) { setDoc(show); notify(`${details.title} marked as watched`) }
+    }
+
+    if (!valid) return <div className="p-12"><EmptyState title="Unknown title">This link doesn't point to a movie or series.</EmptyState></div>
+    if (error) return <div className="p-12"><EmptyState title="Couldn't load this title">TMDB didn't answer, or this title no longer exists.</EmptyState></div>
+
+    const title = details ? details.title || details.name : ''
+    const ready = details && doc !== undefined && start !== null
+    const src = ready ? sourceUrl(source, type, id, current?.season, current?.episode, source.resumes ? start : 0) : null
+    const resumedFrom = start > 0 && source.resumes ? start : 0
+    const savedHere = resumePoint(doc, at)
+    const epName = current && names[`${current.season}:${current.episode}`]
+
+    return (
+        <div className="px-4 sm:px-8 lg:px-12 py-5 pb-16">
+            <div className="flex items-center gap-3 mb-4">
+                <Button variant="ghost" size="sm" icon={FiArrowLeft} className="-ml-3 shrink-0" onClick={() => navigate(`/${type}/${id}`)}>Details</Button>
+                <div className="min-w-0 flex-1">
+                    <Heading as="h1" size="card" truncate>{title || ' '}</Heading>
+                    <p className="text-[14px] text-bone-muted tnum truncate">
+                        {isSeries && current
+                            ? <><span className="text-bone font-medium">{formatEpisode(current)}</span>{epName ? ` · ${epName}` : ''}</>
+                            : details ? [releaseDate(details.release_date), details.runtime ? runtime(details.runtime) : null].filter(Boolean).join(' · ') : ' '}
+                    </p>
+                </div>
+            </div>
+
+            <div className={isSeries ? 'grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px] lg:items-stretch' : 'max-w-[1200px]'}>
+                <div className="flex flex-col gap-3 min-w-0">
+                    <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-black shadow-2xl">
+                        {src
+                            ? <iframe
+                                key={src + shield}
+                                className="absolute inset-0 w-full h-full"
+                                src={src}
+                                title={`${title} · ${source.label}`}
+                                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                                allowFullScreen
+                                referrerPolicy="origin"
+                                sandbox={shield ? SANDBOX : undefined}
+                            />
+                            : <div className="skeleton absolute inset-0" />}
+                    </div>
+
+                    {/* What's happening with your spot */}
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 min-h-[28px] text-[13px] text-bone-muted">
+                        {doc === null && details && (
+                            <span className="inline-flex flex-wrap items-center gap-2">
+                                Not in your library, so your spot isn't saved.
+                                <Button size="sm" variant="secondary" icon={FiPlus} onClick={addToLibrary}>Add and track</Button>
+                            </span>
+                        )}
+                        {doc && resumedFrom > 0 && (
+                            <span className="inline-flex items-center gap-2">
+                                Resumed at <span className="text-bone tnum">{clock(resumedFrom)}</span>
+                                <Button variant="link" size="inline" icon={FiRotateCcw} onClick={() => setStart(0)}>Start over</Button>
+                            </span>
+                        )}
+                        {doc && !resumedFrom && savedHere && !source.resumes && (
+                            <span>You stopped at <span className="text-bone tnum">{clock(savedHere.position)}</span>. This server can't jump there, so skip ahead in the player.</span>
+                        )}
+                        {doc && source.tracks && live?.duration > 0 && !finished && (
+                            <span className="inline-flex items-center gap-2 tnum"><FiActivity className="w-3.5 h-3.5 text-status-watching" aria-hidden="true" />Saving your spot · {clock(live.time)} / {clock(live.duration)}</span>
+                        )}
+                        {doc && !source.tracks && (
+                            <span>This server doesn't report progress. Servers marked <FiActivity className="inline w-3.5 h-3.5 -mt-0.5" aria-label="tracked" /> save your spot by themselves.</span>
+                        )}
+                    </div>
+
+                    {finished && !isSeries && doc && doc.status !== 'COMPLETED' && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-ink-800 p-4">
+                            <p className="text-[15px] text-bone">Finished {title}?</p>
+                            <Button variant="primary" icon={FiCheck} onClick={markMovieWatched}>Mark as watched</Button>
+                        </div>
+                    )}
+
+                    {isSeries && current && (
+                        <div className="flex gap-2">
+                            <StepButton dir="prev" target={prev} names={names} onClick={() => goTo(prev)} />
+                            <StepButton dir="next" target={next} names={names} onClick={() => goTo(next)} />
+                        </div>
+                    )}
+
+                    <div className="rounded-2xl bg-ink-800 p-4 flex flex-col gap-3">
+                        <div className="flex items-baseline justify-between gap-3">
+                            <p className="text-sm font-medium text-bone">Server</p>
+                            <p className="text-[12px] text-bone-dim">If one doesn't play, try the next. <FiActivity className="inline w-3 h-3 -mt-0.5" aria-hidden="true" /> saves your spot</p>
+                        </div>
+                        <div role="radiogroup" aria-label="Server" className="flex flex-wrap gap-2">
+                            {SOURCES.map(s => {
+                                const on = s.id === source.id
+                                return (
+                                    <button
+                                        key={s.id}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={on}
+                                        onClick={() => pickSource(s.id)}
+                                        className={'inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-sm font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.97] ' + (on ? 'bg-bone text-ink' : 'bg-veil/[0.06] text-bone-muted hover:text-bone hover:bg-veil/[0.1]')}
+                                    >
+                                        {s.label}
+                                        {s.tracks && <FiActivity className={'w-3.5 h-3.5 ' + (on ? 'text-ink/70' : 'text-status-watching')} aria-label="saves your spot" />}
+                                    </button>
+                                )
+                            })}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-3 border-t border-veil/[0.06]">
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-checked={shield}
+                                onClick={toggleShield}
+                                className="inline-flex items-center gap-2 text-sm font-medium text-bone"
+                            >
+                                <span className={'relative w-9 h-5 rounded-full transition-colors ' + (shield ? 'bg-marquee' : 'bg-veil/20')}>
+                                    <span className={'absolute top-0.5 w-4 h-4 rounded-full bg-bone shadow transition-[left] ' + (shield ? 'left-[18px]' : 'left-0.5')} />
+                                </span>
+                                <FiShield className="w-4 h-4" aria-hidden="true" />
+                                Block pop-ups
+                            </button>
+                            <span className="text-[12px] text-bone-dim">Stops the player from opening ad tabs or redirecting this page. Turn it off only if a server stays black.</span>
+                        </div>
+                    </div>
+                </div>
+
+                {isSeries && current && seasons.length > 0 && (
+                    <div className="min-h-0 lg:relative">
+                        <div className="lg:absolute lg:inset-0">
+                            <EpisodeList tmdbId={id} seasons={seasons} current={current} watchedUpTo={watchedUpTo} playback={doc?.playback} onPick={goTo} />
+                        </div>
+                    </div>
+                )}
+            </div>
+        </div>
+    )
+}

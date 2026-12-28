@@ -6,6 +6,7 @@ import Home from './pages/Home'
 import Library from './pages/Library'
 import Discover from './pages/Discover'
 import Title from './pages/Title'
+import Watch from './pages/Watch'
 import { Login, Register } from './pages/Auth'
 import NotFound from './pages/NotFound'
 
@@ -37,6 +38,7 @@ export default function App() {
                     <Route path="discover" element={<Discover />} />
                     <Route path="search" element={<LegacySearch />} />
                     <Route path=":type/:id" element={<Title />} />
+                    <Route path=":type/:id/watch" element={<Watch />} />
                 </Route>
                 <Route path="*" element={<NotFound />} />
             </Routes>

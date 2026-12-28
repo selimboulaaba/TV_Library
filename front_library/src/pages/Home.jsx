@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import { FiSkipForward, FiCheck, FiInfo, FiPlus, FiSearch } from 'react-icons/fi'
+import { FiSkipForward, FiCheck, FiInfo, FiPlay, FiPlus, FiSearch } from 'react-icons/fi'
 import { getOwnedMap, getShows, refreshTitleMeta } from '../lib/api'
 import { getDetails, getTrending, img, libraryType, toLibraryPayload, getGenreMap } from '../lib/tmdb'
 import { STATUS, StatusMark, TYPE } from '../lib/status'
-import { displayEpisode, runtime, year } from '../lib/format'
+import { clock, displayEpisode, playLabel, playbackInfo, releaseDate, runtime, timeLeft } from '../lib/format'
 import { useLibrary } from '../lib/library'
 import Row, { rowItem } from '../components/Row'
-import { ContinueTile, DiscoverTile, LibraryTile, Rating } from '../components/Tile'
+import { ContinueTile, DiscoverTile, LibraryTile, Rating, WatchProgress } from '../components/Tile'
 import QuickActions from '../components/QuickActions'
 import Button from '../components/ui/Button'
 import Heading from '../components/ui/Heading'
@@ -26,6 +26,7 @@ function Hero({ doc, details, onUpdated }) {
     const owned = Boolean(doc._id)
     const backdrop = details?.backdrop_path || doc.backdrop
     const genres = details?.genres?.map(g => g.name) || doc.genre || []
+    const p = owned ? playbackInfo(doc) : null
 
     useEffect(() => { setLoaded(false) }, [backdrop])
 
@@ -48,27 +49,38 @@ function Hero({ doc, details, onUpdated }) {
                     <Heading as="h1" size="hero" clamp={2}>{doc.title}</Heading>
                     <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-[15px] text-bone-muted">
                         {owned
-                            ? <span className="inline-flex items-center gap-1.5 font-semibold text-bone"><StatusMark status={doc.status} size={15} />{isSeries && doc.pauseAt ? <span className="tnum">Paused at {displayEpisode(doc.pauseAt)}</span> : STATUS[doc.status].label}</span>
+                            ? <span className="inline-flex items-center gap-1.5 font-semibold text-bone"><StatusMark status={doc.status} size={15} />{p
+                                ? <span className="tnum">{isSeries ? `${p.at.replace('E', ' · E')}, ` : ''}stopped at {clock(p.position)}</span>
+                                : isSeries && doc.pauseAt ? <span className="tnum">Watched up to {displayEpisode(doc.pauseAt)}</span>
+                                : !isSeries && doc.pauseAt ? <span className="tnum">Stopped at {doc.pauseAt}</span>
+                                : STATUS[doc.status].label}</span>
                             : <span className="font-semibold text-bone">Trending this week</span>}
-                        <span>{year(doc.date)}</span>
+                        {doc.date && <span className="tnum">{releaseDate(doc.date)}</span>}
                         <span>{TYPE[doc.type]?.single}</span>
                         {!isSeries && details?.runtime > 0 && <span className="tnum">{runtime(details.runtime)}</span>}
                         {isSeries && details?.number_of_seasons > 0 && <span className="tnum">{details.number_of_seasons} season{details.number_of_seasons > 1 ? 's' : ''}</span>}
                         {(details?.vote_average || doc.rating) > 0 && <Rating value={details?.vote_average || doc.rating} />}
                         {genres.length > 0 && <span className="hidden sm:inline">{genres.slice(0, 3).join(', ')}</span>}
                     </div>
+                    {p && (
+                        <div className="mt-4 flex items-center gap-3 max-w-md">
+                            <WatchProgress value={p.position / p.duration} className="flex-1 !bg-veil/20" />
+                            <span className="text-[13px] text-bone-muted tnum shrink-0">{timeLeft(p.position, p.duration)}</span>
+                        </div>
+                    )}
                     {(details?.overview || doc.description) && (
                         <p className="mt-4 max-w-xl text-[15px] sm:text-base leading-relaxed text-bone/85 line-clamp-2 sm:line-clamp-3">{details?.overview || doc.description}</p>
                     )}
                     <div className="mt-6 flex flex-wrap items-center gap-3">
+                        <Button variant="primary" size="lg" icon={FiPlay} to={`/${doc.type}/${doc.tmdbId}/watch`}>{owned ? playLabel(doc) : 'Watch now'}</Button>
                         {owned && isSeries && (
-                            <Button variant="primary" size="lg" icon={FiSkipForward} onClick={async () => onUpdated(await bumpEpisode(doc, details?.seasons))}>Next episode</Button>
+                            <Button size="lg" icon={FiSkipForward} onClick={async () => onUpdated(await bumpEpisode(doc, details?.seasons))}>Mark next watched</Button>
                         )}
-                        {owned && !isSeries && (
-                            <Button variant="primary" size="lg" icon={FiCheck} onClick={async () => onUpdated(await setStatus(doc, 'COMPLETED'))}>Mark as watched</Button>
+                        {owned && !isSeries && doc.status !== 'COMPLETED' && (
+                            <Button size="lg" icon={FiCheck} onClick={async () => onUpdated(await setStatus(doc, 'COMPLETED'))}>Mark as watched</Button>
                         )}
                         {!owned && (
-                            <Button variant="primary" size="lg" icon={FiPlus} onClick={async () => onUpdated(await add(doc.payload))}>Add to library</Button>
+                            <Button size="lg" icon={FiPlus} onClick={async () => onUpdated(await add(doc.payload))}>Add to library</Button>
                         )}
                         <Button to={`/${doc.type}/${doc.tmdbId}`} size="lg" icon={FiInfo}>Details</Button>
                         {owned && <QuickActions doc={doc} onChange={onUpdated} variant="soft" size="lg" />}

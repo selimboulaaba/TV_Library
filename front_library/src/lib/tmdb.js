@@ -15,7 +15,7 @@ export const img = (path, size = 'w500') => (path ? IMG + size + path : null)
 export const mediaPath = (type) => (type === 'MOVIE' ? 'movie' : 'tv')
 export const libraryType = (mediaType) => (mediaType === 'movie' ? 'MOVIE' : 'TV_SERIE')
 
-// Two-letter region for "where to watch", taken from the browser locale.
+// Two-letter region for age ratings, taken from the browser locale.
 export const region = (() => {
     const match = (navigator.language || 'en-US').match(/-([A-Z]{2})/i)
     return match ? match[1].toUpperCase() : 'US'
@@ -31,7 +31,7 @@ export const getDetails = (tmdbId, type) =>
     http.get(`${mediaPath(type)}/${tmdbId}`, {
         params: {
             language: 'en-US',
-            append_to_response: 'videos,credits,recommendations,watch/providers,content_ratings,release_dates',
+            append_to_response: 'videos,credits,recommendations,content_ratings,release_dates',
         },
     }).then(r => r.data)
 

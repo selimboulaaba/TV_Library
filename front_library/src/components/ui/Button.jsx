@@ -58,23 +58,18 @@ const ICON_BUTTON_VARIANTS = {
 
 // Icon-only button. `label` is required: it becomes the accessible name and tooltip.
 export const IconButton = forwardRef(function IconButton(
-    { icon: Icon, label, size = 'md', variant = 'ghost', className = '', type = 'button', ...props },
+    { icon: Icon, label, size = 'md', variant = 'ghost', className = '', type = 'button', to, ...props },
     ref
 ) {
+    const cls =
+        'inline-flex items-center justify-center shrink-0 rounded-full transition-[transform,background-color,color,opacity] duration-150 ease-out active:scale-[0.94] ' +
+        'disabled:opacity-30 disabled:pointer-events-none ' +
+        `${ICON_BUTTON_SIZES[size]} ${ICON_BUTTON_VARIANTS[variant]} ${className}`
+    const icon = <Icon className={size === 'sm' ? 'w-4 h-4' : 'w-[18px] h-[18px]'} aria-hidden="true" />
+    if (to) return <Link ref={ref} to={to} aria-label={label} title={label} className={cls} {...props}>{icon}</Link>
     return (
-        <button
-            ref={ref}
-            type={type}
-            aria-label={label}
-            title={label}
-            className={
-                'inline-flex items-center justify-center shrink-0 rounded-full transition-[transform,background-color,color,opacity] duration-150 ease-out active:scale-[0.94] ' +
-                'disabled:opacity-30 disabled:pointer-events-none ' +
-                `${ICON_BUTTON_SIZES[size]} ${ICON_BUTTON_VARIANTS[variant]} ${className}`
-            }
-            {...props}
-        >
-            <Icon className={size === 'sm' ? 'w-4 h-4' : 'w-[18px] h-[18px]'} aria-hidden="true" />
+        <button ref={ref} type={type} aria-label={label} title={label} className={cls} {...props}>
+            {icon}
         </button>
     )
 })

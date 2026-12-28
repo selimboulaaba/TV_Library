@@ -1,12 +1,11 @@
 import { Link } from 'react-router-dom'
-import { FiPlus, FiCheck, FiSkipForward, FiStar } from 'react-icons/fi'
+import { FiPlus, FiCheck, FiPlay, FiStar } from 'react-icons/fi'
 import Artwork from './Artwork'
 import QuickActions from './QuickActions'
 import Menu, { MenuItem, MenuLabel } from './Menu'
 import { IconButton } from './ui/Button'
 import { STATUS, STATUSES, StatusMark, TYPE } from '../lib/status'
-import { displayEpisode, upNextLine, waitingLine, year } from '../lib/format'
-import { useLibrary } from '../lib/library'
+import { clock, displayEpisode, playLabel, playbackInfo, timeLeft, upNextLine, waitingLine, year } from '../lib/format'
 
 const frame =
     'tile-frame relative block rounded-xl overflow-hidden bg-ink-700 shadow-[0_8px_24px_-12px_rgb(0_0_0/calc(0.8*var(--sh)))] ' +
@@ -92,10 +91,22 @@ export function LibraryTile({ doc, className = '', eager }) {
     )
 }
 
-// Landscape card for what's in progress: larger, with the next step on it.
+// Thin marquee bar for how far into a movie or episode you are.
+export function WatchProgress({ value, className = '' }) {
+    return (
+        <span className={'block h-1 rounded-full bg-on-scrim/25 overflow-hidden ' + className} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)} aria-label="Watched">
+            <span className="block h-full rounded-full bg-marquee" style={{ width: `${Math.min(100, Math.max(2, value * 100))}%` }} />
+        </span>
+    )
+}
+
+// Landscape card for what's in progress: where you stopped, how far in, and Play.
 export function ContinueTile({ doc, className = '' }) {
-    const { bumpEpisode } = useLibrary()
     const isSeries = doc.type === 'TV_SERIE'
+    const p = playbackInfo(doc)
+    const line = p
+        ? (isSeries ? `${p.at.replace('E', ' · E')} · ${timeLeft(p.position, p.duration)}` : `Stopped at ${clock(p.position)} · ${timeLeft(p.position, p.duration)}`)
+        : isSeries ? (doc.pauseAt ? `Watched up to ${displayEpisode(doc.pauseAt)}` : 'Not started') : (doc.pauseAt ? `Stopped at ${doc.pauseAt}` : 'Not started')
     return (
         <div className={'tile group relative min-w-0 ' + className}>
             <Link to={`/${doc.type}/${doc.tmdbId}`} className={frame} aria-label={doc.title}>
@@ -103,24 +114,21 @@ export function ContinueTile({ doc, className = '' }) {
                 <span className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-scrim/95 via-scrim/50 to-transparent" />
                 <span className="absolute left-3 right-16 bottom-3 min-w-0">
                     <span className="display block text-[26px] text-on-scrim truncate" title={doc.title}>{doc.title}</span>
-                    <span className="block text-sm text-on-scrim/75 tnum truncate">
-                        {isSeries ? (doc.pauseAt ? `Paused at ${displayEpisode(doc.pauseAt)}` : 'Not started') : (doc.pauseAt ? `Stopped at ${doc.pauseAt}` : 'Movie')}
-                    </span>
-                    {isSeries && upNextLine(doc) && (
+                    <span className="block text-sm text-on-scrim/75 tnum truncate">{line}</span>
+                    {!p && isSeries && upNextLine(doc) && (
                         <span className="block text-[13px] text-on-scrim tnum truncate" title={upNextLine(doc)}>{upNextLine(doc)}</span>
                     )}
+                    {p && <WatchProgress value={p.position / p.duration} className="mt-2" />}
                 </span>
             </Link>
             <QuickActions doc={doc} className="tile-action absolute right-2 top-2" />
-            {isSeries && (
-                <IconButton
-                    icon={FiSkipForward}
-                    variant="primary"
-                    label={`Next episode of ${doc.title}`}
-                    onClick={() => bumpEpisode(doc)}
-                    className="absolute right-3 bottom-3"
-                />
-            )}
+            <IconButton
+                to={`/${doc.type}/${doc.tmdbId}/watch`}
+                icon={FiPlay}
+                variant="primary"
+                label={`${playLabel(doc)}: ${doc.title}`}
+                className="absolute right-3 bottom-3"
+            />
         </div>
     )
 }

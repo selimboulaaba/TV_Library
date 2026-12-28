@@ -26,6 +26,52 @@ export const nextEpisode = (value, seasons) => {
     return { season: current.season, episode: current.episode + 1 }
 }
 
+// 4325 → "1:12:05", 610 → "10:10"
+export const clock = (seconds) => {
+    const s = Math.max(0, Math.floor(seconds || 0))
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60
+    return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`
+}
+
+// Typed movie notes back to seconds: "1h12", "1h 12m", "72m", "1:12:05", "45:10".
+export const parseClock = (value) => {
+    const text = String(value || '').trim().toLowerCase()
+    const hm = text.match(/^(?:(\d+)\s*h)?\s*(?:(\d+)\s*m?(?:in)?)?\s*(?:(\d+)\s*s)?$/)
+    if (hm && (hm[1] || hm[2] || hm[3]) && /[hms]/.test(text)) return (Number(hm[1] || 0) * 3600) + (Number(hm[2] || 0) * 60) + Number(hm[3] || 0)
+    const parts = text.split(':').map(Number)
+    if (parts.length >= 2 && parts.length <= 3 && parts.every(Number.isFinite)) return parts.reduce((total, n) => total * 60 + n, 0)
+    return null
+}
+
+// "23 min left", "1h 05m left"
+export const timeLeft = (position, duration) => {
+    const minutes = Math.max(1, Math.round((duration - position) / 60))
+    return `${runtime(minutes)} left`
+}
+
+// The saved player position for this movie or episode, while it's still worth resuming.
+export const resumePoint = (doc, at = '') => {
+    const p = doc?.playback
+    if (!p || p.at !== at || !(p.duration > 0)) return null
+    if (p.position < 30 || p.position / p.duration > 0.95) return null
+    return p
+}
+
+// Any unfinished player position on a title, for progress bars and Resume buttons.
+export const playbackInfo = (doc) => {
+    const p = doc?.playback
+    return p ? resumePoint(doc, p.at) : null
+}
+
+// What the Play button says: "Resume 1:12:05", "Resume S02E06", "Play S02E07", "Play".
+export const playLabel = (doc) => {
+    const p = playbackInfo(doc)
+    if (p) return doc.type === 'TV_SERIE' ? `Resume ${p.at}` : `Resume ${clock(p.position)}`
+    if (doc.type === 'TV_SERIE' && doc.pauseAt && doc.upNext && !(doc.upNext.airDate > new Date().toISOString().slice(0, 10))) return `Play ${code(doc.upNext)}`
+    if (doc.type === 'TV_SERIE' && !doc.pauseAt) return 'Play S01E01'
+    return 'Play'
+}
+
 export const year = (date) => (date ? String(date).slice(0, 4) : '')
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -69,9 +115,20 @@ export const runtime = (minutes) => {
     return h ? `${h}h ${m ? pad(m) + 'm' : ''}`.trim() : `${m}m`
 }
 
+// "Apr 17, 2011". TMDB sometimes only knows the year or month; show what exists.
 export const longDate = (date) => {
-    if (!date) return ''
-    return new Date(date + 'T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+    if (!/^\d{4}/.test(date || '')) return ''
+    const [y, m, d] = String(date).split('-').map(Number)
+    if (!m) return String(y || '')
+    const value = new Date(y, m - 1, d || 1)
+    if (Number.isNaN(value.getTime())) return String(date)
+    return value.toLocaleDateString(undefined, d ? { year: 'numeric', month: 'short', day: 'numeric' } : { year: 'numeric', month: 'short' })
+}
+
+// Release line for detail views: "Apr 17, 2011", or "Out Mar 14, 2027" when it's still to come.
+export const releaseDate = (date) => {
+    const text = longDate(date)
+    return text && isFuture(date) ? `Out ${text}` : text
 }
 
 const rtf = typeof Intl !== 'undefined' && Intl.RelativeTimeFormat ? new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }) : null

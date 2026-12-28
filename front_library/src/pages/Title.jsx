@@ -1,54 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
-import { FiPlay, FiPlus, FiCheck, FiTrash2, FiArrowLeft, FiPlayCircle, FiCalendar } from 'react-icons/fi'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { FiPlay, FiFilm, FiPlus, FiCheck, FiTrash2, FiArrowLeft, FiPlayCircle, FiCalendar, FiChevronDown } from 'react-icons/fi'
 import { getOwnedMap, getOwnedTitle, refreshTitleMeta } from '../lib/api'
-import { certification, getDetails, getGenreMap, img, libraryType, pickTrailer, region, toLibraryPayload } from '../lib/tmdb'
+import { certification, getDetails, getGenreMap, getSeason, img, libraryType, pickTrailer, toLibraryPayload } from '../lib/tmdb'
 import { STATUSES, StatusMark, TYPE } from '../lib/status'
-import { displayEpisode, longDate, parseEpisode, runtime, shortDate, year } from '../lib/format'
+import { displayEpisode, longDate, parseEpisode, playLabel, playbackInfo, releaseDate, runtime, shortDate, timeLeft } from '../lib/format'
 import { useLibrary } from '../lib/library'
 import { notify } from '../lib/notify'
 import Artwork from '../components/Artwork'
 import ProgressEditor from '../components/ProgressEditor'
 import TrailerDialog from '../components/TrailerDialog'
 import Row, { rowItem } from '../components/Row'
-import { DiscoverTile, Rating } from '../components/Tile'
+import { DiscoverTile, Rating, WatchProgress } from '../components/Tile'
 import EmptyState from '../components/EmptyState'
 import Button from '../components/ui/Button'
 import Heading from '../components/ui/Heading'
 import Chip from '../components/ui/Chip'
 import ChoiceGroup from '../components/ui/ChoiceGroup'
 import TextField from '../components/ui/TextField'
-
-function Providers({ data }) {
-    const local = data?.results?.[region]
-    if (!local) return null
-    const groups = [['flatrate', 'Stream'], ['free', 'Free'], ['ads', 'With ads'], ['rent', 'Rent'], ['buy', 'Buy']]
-        .map(([key, label]) => [label, local[key] || []])
-        .filter(([, list]) => list.length)
-    if (!groups.length) return null
-    return (
-        <section>
-            <Heading>Where to watch</Heading>
-            <div className="mt-4 flex flex-col gap-4">
-                {groups.map(([label, list]) => (
-                    <div key={label} className="flex items-center gap-4">
-                        <span className="w-20 shrink-0 text-sm text-bone-dim">{label}</span>
-                        <ul className="flex flex-wrap gap-2">
-                            {list.map(p => (
-                                <li key={p.provider_id}>
-                                    <a href={local.link} target="_blank" rel="noopener noreferrer" title={p.provider_name} className="block rounded-xl overflow-hidden ring-1 ring-veil/10 hover:ring-veil/30 transition-shadow">
-                                        <img src={img(p.logo_path, 'w92')} alt={p.provider_name} className="w-11 h-11" loading="lazy" />
-                                    </a>
-                                </li>
-                            ))}
-                        </ul>
-                    </div>
-                ))}
-            </div>
-            <p className="mt-3 text-xs text-bone-dim">Availability in {region}, from JustWatch.</p>
-        </section>
-    )
-}
 
 // Where the series stands on air: the next scheduled episode, or that it ended.
 function AiringInfo({ details }) {
@@ -68,24 +37,126 @@ function AiringInfo({ details }) {
     return <p className="mt-4 flex items-center gap-2 text-[15px] text-bone-muted"><FiCalendar className="w-4 h-4 shrink-0" aria-hidden="true" /><span>{text}</span></p>
 }
 
-function Seasons({ seasons, pauseAt }) {
-    const current = parseEpisode(pauseAt)
+const todayIso = () => new Date().toISOString().slice(0, 10)
+const airedLabel = (date) => (!date ? 'Date TBA' : date > todayIso() ? `Airs ${longDate(date)}` : longDate(date))
+
+// One season's episodes, loaded the first time its row opens.
+function EpisodeRows({ tmdbId, season, watchedUpTo }) {
+    const [episodes, setEpisodes] = useState(null)
+
+    useEffect(() => {
+        let alive = true
+        getSeason(tmdbId, season).then(d => alive && setEpisodes(d.episodes || [])).catch(() => alive && setEpisodes([]))
+        return () => { alive = false }
+    }, [tmdbId, season])
+
+    if (!episodes) {
+        return (
+            <ol className="flex flex-col gap-1 p-2" aria-busy="true">
+                {Array.from({ length: 4 }, (_, i) => <li key={i} className="skeleton h-12 rounded-lg" />)}
+            </ol>
+        )
+    }
+    if (!episodes.length) return <p className="px-4 py-3 text-sm text-bone-dim">No episode list for this season yet.</p>
+
+    return (
+        <ol className="flex flex-col p-2">
+            {episodes.map(e => {
+                const n = e.episode_number
+                const watched = watchedUpTo && (season < watchedUpTo.season || (season === watchedUpTo.season && n <= watchedUpTo.episode))
+                const aired = e.air_date && e.air_date <= todayIso()
+                const generic = !e.name || /^Episode \d+$/i.test(e.name)
+                return (
+                    <li key={e.id} className="group flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-veil/[0.04] transition-colors">
+                        <span className={'grid place-items-center w-8 h-8 rounded-full shrink-0 text-[13px] font-semibold tnum ' + (watched ? 'bg-status-completed/15 text-status-completed' : 'bg-veil/[0.06] text-bone-muted')}>
+                            {watched ? <FiCheck className="w-4 h-4" aria-label="Watched" /> : n}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                            <p className={'text-[15px] leading-snug truncate ' + (generic ? 'text-bone-muted' : 'text-bone font-medium')} title={e.name}>
+                                {watched && <span className="tnum text-bone-dim mr-1.5">{n}.</span>}
+                                {generic ? `Episode ${n}` : e.name}
+                            </p>
+                            <p className="text-[13px] text-bone-dim tnum">
+                                {[airedLabel(e.air_date), e.runtime ? runtime(e.runtime) : null].filter(Boolean).join(' · ')}
+                            </p>
+                        </div>
+                        {aired && (
+                            <Link
+                                to={`/TV_SERIE/${tmdbId}/watch?s=${season}&e=${n}`}
+                                aria-label={`Play S${String(season).padStart(2, '0')}E${String(n).padStart(2, '0')}`}
+                                title="Play"
+                                className="grid place-items-center w-9 h-9 rounded-full shrink-0 text-bone-muted hover:text-marquee-ink hover:bg-marquee transition-colors md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100"
+                            >
+                                <FiPlay className="w-4 h-4" aria-hidden="true" />
+                            </Link>
+                        )}
+                    </li>
+                )
+            })}
+        </ol>
+    )
+}
+
+// Seasons as an accordion: premiere date and progress up top, every episode inside.
+function Seasons({ tmdbId, seasons, pauseAt }) {
+    const watchedUpTo = parseEpisode(pauseAt)
     const list = (seasons || []).filter(s => s.episode_count > 0)
+    // All closed to start. A season's episodes stay mounted after its first
+    // opening, so closing animates too and reopening doesn't refetch.
+    const [open, setOpen] = useState(() => new Set())
+    const [mounted, setMounted] = useState(() => new Set())
     if (!list.length) return null
+
+    const toggle = (n) => {
+        setMounted(m => (m.has(n) ? m : new Set([...m, n])))
+        setOpen(o => { const next = new Set(o); next.has(n) ? next.delete(n) : next.add(n); return next })
+    }
+
     return (
         <section>
             <Heading>Seasons</Heading>
-            <ul className="mt-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-2">
+            <ul className="mt-4 flex flex-col gap-2">
                 {list.map(s => {
-                    const isCurrent = current?.season === s.season_number
+                    const n = s.season_number
+                    const isOpen = open.has(n)
+                    const watchedHere = !watchedUpTo ? 0 : n < watchedUpTo.season && n > 0 ? s.episode_count : n === watchedUpTo.season ? Math.min(watchedUpTo.episode, s.episode_count) : 0
+                    const panelId = `season-${n}-episodes`
                     return (
-                        <li key={s.id} className={'flex items-center gap-3 rounded-xl p-2 pr-4 ' + (isCurrent ? 'bg-veil/[0.07]' : 'bg-ink-800')}>
-                            <Artwork path={s.poster_path} title="" size="w92" className="w-11 rounded-md shrink-0" />
-                            <div className="flex-1 min-w-0">
-                                <p className="text-[15px] font-medium text-bone truncate">{s.name}</p>
-                                <p className="text-[13px] text-bone-dim tnum">{[year(s.air_date), `${s.episode_count} episodes`].filter(Boolean).join(' · ')}</p>
+                        <li key={s.id} className={'rounded-xl overflow-hidden ' + (watchedUpTo?.season === n ? 'bg-veil/[0.07]' : 'bg-ink-800')}>
+                            <button
+                                type="button"
+                                onClick={() => toggle(n)}
+                                aria-expanded={isOpen}
+                                aria-controls={panelId}
+                                className="w-full flex items-center gap-3 p-2 pr-4 text-left hover:bg-veil/[0.03] transition-colors"
+                            >
+                                <Artwork path={s.poster_path} title="" size="w92" className="w-11 rounded-md shrink-0" />
+                                <div className="flex-1 min-w-0">
+                                    <p className="text-[15px] font-medium text-bone truncate">{s.name}</p>
+                                    <p className="text-[13px] text-bone-dim tnum">
+                                        {[airedLabel(s.air_date), `${s.episode_count} episode${s.episode_count > 1 ? 's' : ''}`].join(' · ')}
+                                    </p>
+                                </div>
+                                {watchedHere > 0 && (
+                                    <span className={'text-[13px] font-medium tnum shrink-0 ' + (watchedHere === s.episode_count ? 'text-status-completed' : 'text-accent')}>
+                                        {watchedHere === s.episode_count ? 'Watched' : `${watchedHere}/${s.episode_count} watched`}
+                                    </span>
+                                )}
+                                <FiChevronDown className={'w-5 h-5 text-bone-muted shrink-0 transition-transform duration-200 motion-reduce:transition-none ' + (isOpen ? 'rotate-180' : '')} aria-hidden="true" />
+                            </button>
+                            <div
+                                id={panelId}
+                                inert={isOpen ? undefined : ''}
+                                className={'accordion-panel grid ' + (isOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}
+                            >
+                                <div className="overflow-hidden min-h-0">
+                                    {mounted.has(n) && (
+                                        <div className={'accordion-content border-t border-veil/[0.06] ' + (isOpen ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-2')}>
+                                            <EpisodeRows tmdbId={tmdbId} season={n} watchedUpTo={watchedUpTo} />
+                                        </div>
+                                    )}
+                                </div>
                             </div>
-                            {isCurrent && <span className="text-[13px] font-medium tnum text-accent">At E{String(current.episode).padStart(2, '0')}</span>}
                         </li>
                     )
                 })}
@@ -194,6 +265,11 @@ export default function Title() {
     const date = isSeries ? details.first_air_date : details.release_date
     const owned = Boolean(doc)
 
+    // The watch page picks the episode: one you stopped partway, else the next unwatched.
+    const watchLink = `/${type}/${id}/watch`
+    const watchLabel = doc ? playLabel(doc) : 'Watch now'
+    const progress = playbackInfo(doc)
+
     const doAdd = async (status) => {
         setBusy(true)
         const show = await add(toLibraryPayload(details, type), status)
@@ -244,8 +320,15 @@ export default function Title() {
                         <div className="relative rounded-2xl overflow-hidden shadow-[0_24px_48px_-16px_rgb(0_0_0/calc(0.9*var(--sh)))]">
                             <Artwork path={details.poster_path} title={title} size="w500" eager />
                         </div>
+                        <Button block variant="primary" icon={FiPlay} className="mt-3" to={watchLink}>{watchLabel}</Button>
+                        {progress && (
+                            <div className="mt-2 flex items-center gap-2">
+                                <WatchProgress value={progress.position / progress.duration} className="flex-1 !bg-veil/15" />
+                                <span className="text-[12px] text-bone-dim tnum">{timeLeft(progress.position, progress.duration)}</span>
+                            </div>
+                        )}
                         {trailer && (
-                            <Button block icon={FiPlay} className="mt-3" onClick={() => setTrailerOpen(true)}>Play trailer</Button>
+                            <Button block icon={FiFilm} className="mt-2" onClick={() => setTrailerOpen(true)}>Play trailer</Button>
                         )}
                     </div>
 
@@ -258,7 +341,7 @@ export default function Title() {
                             <Heading as="h1" size="title">{title}</Heading>
                         </div>
                         <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[15px] text-bone-muted">
-                            {date && <span title={longDate(date)}>{year(date)}</span>}
+                            {date && <span className="tnum" title={isSeries ? 'First aired' : 'Released'}>{releaseDate(date)}</span>}
                             <span>{TYPE[type].single}</span>
                             {cert && <span className="px-1.5 rounded border border-veil/25 text-[13px] leading-5">{cert}</span>}
                             {!isSeries && details.runtime > 0 && <span className="tnum">{runtime(details.runtime)}</span>}
@@ -267,8 +350,9 @@ export default function Title() {
                             )}
                             {isSeries && details.status && details.status !== 'Ended' && <span>{details.status === 'Returning Series' ? 'Returning' : details.status}</span>}
                             {details.vote_average > 0 && <Rating value={details.vote_average} />}
+                            <Button variant="quietLink" size="inline" icon={FiPlay} className="md:hidden !text-[15px]" to={watchLink}>{watchLabel}</Button>
                             {trailer && (
-                                <Button variant="quietLink" size="inline" icon={FiPlay} className="md:hidden !text-[15px]" onClick={() => setTrailerOpen(true)}>Trailer</Button>
+                                <Button variant="quietLink" size="inline" icon={FiFilm} className="md:hidden !text-[15px]" onClick={() => setTrailerOpen(true)}>Trailer</Button>
                             )}
                         </div>
                         {details.genres?.length > 0 && (
@@ -363,10 +447,11 @@ export default function Title() {
                             </section>
                         )}
 
-                        <div className="mt-10 grid gap-10 xl:grid-cols-2">
-                            <Providers data={details['watch/providers']} />
-                            {isSeries && <Seasons seasons={details.seasons} pauseAt={doc?.pauseAt} />}
-                        </div>
+                        {isSeries && (
+                            <div className="mt-10">
+                                <Seasons key={id} tmdbId={id} seasons={details.seasons} pauseAt={doc?.pauseAt} />
+                            </div>
+                        )}
                     </div>
                 </div>
             </div>

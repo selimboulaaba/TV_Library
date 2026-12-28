@@ -104,9 +104,16 @@ export function LibraryProvider({ children }) {
         return true
     }, [changed])
 
+    // Player position, saved every few seconds while watching. Quiet on purpose:
+    // no toast and no refetch; the watch page calls `changed` once when it closes.
+    const savePlayback = useCallback(async (doc, changes) => {
+        const res = await updateTitle(doc._id, changes).catch(() => null)
+        return res?.success ? res.show : null
+    }, [])
+
     const value = useMemo(
-        () => ({ stats, version, refreshStats, setStatus, setProgress, bumpEpisode, add, remove }),
-        [stats, version, refreshStats, setStatus, setProgress, bumpEpisode, add, remove]
+        () => ({ stats, version, refreshStats, changed, setStatus, setProgress, bumpEpisode, add, remove, savePlayback }),
+        [stats, version, refreshStats, changed, setStatus, setProgress, bumpEpisode, add, remove, savePlayback]
     )
 
     return <LibraryContext.Provider value={value}>{children}</LibraryContext.Provider>

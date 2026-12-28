@@ -1,9 +1,10 @@
-import { FiMoreHorizontal, FiSkipForward, FiTrash2, FiInfo } from 'react-icons/fi'
+import { FiMoreHorizontal, FiPlay, FiSkipForward, FiTrash2, FiInfo } from 'react-icons/fi'
 import { useNavigate } from 'react-router-dom'
 import Menu, { MenuDivider, MenuItem } from './Menu'
 import { IconButton } from './ui/Button'
 import { STATUSES, StatusMark } from '../lib/status'
 import { useLibrary } from '../lib/library'
+import { playLabel } from '../lib/format'
 
 // Every library title can be updated in place: status, next episode, removal.
 // variant: 'scrim' on artwork, 'ghost' in lists, 'soft' on page surfaces.
@@ -25,6 +26,9 @@ export default function QuickActions({ doc, className = '', variant = 'scrim', s
         >
             {({ close }) => (
                 <>
+                    <MenuItem icon={FiPlay} close={close} onSelect={() => navigate(`/${doc.type}/${doc.tmdbId}/watch`)}>
+                        {playLabel(doc)}
+                    </MenuItem>
                     {doc.type === 'TV_SERIE' && (
                         <MenuItem icon={FiSkipForward} close={close} onSelect={() => run(() => bumpEpisode(doc))}>
                             Next episode

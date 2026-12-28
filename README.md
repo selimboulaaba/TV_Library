@@ -13,7 +13,7 @@
 - **Update in place**: every poster has quick actions (next episode, change status, remove). The list view edits status inline. Every change or removal can be undone from its toast.
 - **Progress tracking**: season/episode steppers bounded by TMDB episode counts. "Next episode" rolls over into the next season and marks a series completed after its last episode.
 - **Discover**: live TMDB search across movies and series, one-tap add to any status, and badges on titles already in your library.
-- **Title pages**: trailer, certification, seasons, cast, where to watch (via JustWatch, for your region), and similar titles.
+- **Title pages**: trailer, certification, seasons, cast, and similar titles.
 - Responsive, with a side rail on desktop and a bottom bar on phones. Keyboard accessible, and respects reduced motion.
 - Powered by the [TMDB API](https://www.themoviedb.org/documentation/api).
 
@@ -24,6 +24,16 @@ Frontend (`front_library/.env`): `VITE_BACK_URL` (API base URL), `VITE_TOKEN_TMD
 Backend (`back_library/.env`): `MONGO_URI`, `FRONT_URL` (CORS origin).
 
 Passwords are hashed with scrypt. Older plain-text passwords keep working and are re-hashed on the user's next sign-in.
+
+## Run it as a desktop app (Windows)
+
+The `local-streaming` branch runs entirely on your own computer. It needs Node.js, Docker Desktop (for MongoDB) and Microsoft Edge or Chrome, plus `front_library/.env` with `VITE_TOKEN_TMDB`.
+
+1. Run `local-app/install.ps1` once (right-click → Run with PowerShell). It adds a **TV Library** shortcut to the desktop and the Start menu.
+2. Open **TV Library**. It starts the database, the API (port 3050) and the site (port 4173), and opens them in their own window. The first launch builds the app and takes about a minute.
+3. Close the window and everything shuts down. `local-app/stop.ps1` does the same by hand. Logs are in `local-app/.build/logs`.
+
+Vercel deployments are switched off for this branch in both `vercel.json` files.
 
 ## Technologies Used
 

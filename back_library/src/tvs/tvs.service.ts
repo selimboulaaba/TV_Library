@@ -253,7 +253,15 @@ export class TvsService {
       }
       // Any status or progress change acknowledges new episodes and makes the
       // next sync recompute what's up next from the new position.
-      const show = await this.tvModel.findByIdAndUpdate(id, { ...allowed, newEpisodes: false, airCheckedAt: null }, { new: true })
+      const reset = allowed.status !== undefined || allowed.pauseAt !== undefined ? { newEpisodes: false, airCheckedAt: null } : {};
+      if (changes.playback !== undefined) {
+        const p = changes.playback;
+        const position = Number(p?.position), duration = Number(p?.duration);
+        allowed.playback = p && Number.isFinite(position) && Number.isFinite(duration) && position >= 0 && duration > 0
+          ? { at: String(p.at || '').slice(0, 12), position: Math.round(position), duration: Math.round(duration), updatedAt: new Date() }
+          : null;
+      }
+      const show = await this.tvModel.findByIdAndUpdate(id, { ...allowed, ...reset }, { new: true })
       if (show) {
         return { success: true, show };
       }
