@@ -1,4 +1,4 @@
-# Shuts the local TV Library down by hand: closes the app windows and stops
+﻿# Shuts the local TV Library down by hand: closes the app windows and stops
 # the API and the site. Normally closing the app window does all of this.
 
 $Root = Split-Path $PSScriptRoot -Parent

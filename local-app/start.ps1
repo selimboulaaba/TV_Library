@@ -1,4 +1,4 @@
-# TV Library as a desktop app.
+﻿# TV Library as a desktop app.
 # Opens the app window right away (with a loading screen), starts the API and
 # the site in the background against your MongoDB Atlas database, and shuts it
 # all down when the last app window closes. Run install.ps1 once for the shortcut.
@@ -17,12 +17,34 @@ $WebPort  = 4173
 $WebUrl   = "http://localhost:$WebPort"
 $Config   = Join-Path $AppDir '.env' # MONGO_URI=mongodb+srv://… (git-ignored)
 
-New-Item -ItemType Directory -Force $Logs | Out-Null
-Add-Type -AssemblyName System.Windows.Forms
+$PromptTitle = 'TV Library · Connect your database'
 
+New-Item -ItemType Directory -Force $Logs | Out-Null
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+Add-Type -Namespace TVLib -Name Win -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);
+'@
+
+# The launcher is started hidden (no console flash), and Windows applies that
+# "hidden" to the first window a process shows. Spend it on a throwaway window
+# so the database prompt and error messages actually appear.
+$burn = New-Object System.Windows.Forms.Form
+[TVLib.Win]::ShowWindow($burn.Handle, 0) | Out-Null
+$burn.Dispose()
+
+# The launcher has no console, so every message must be a window on top.
 function Fail($message) {
-    [System.Windows.Forms.MessageBox]::Show("$message`n`nLogs: $Logs", 'TV Library', 'OK', 'Error') | Out-Null
+    [System.Windows.Forms.MessageBox]::Show("$message`n`nLogs: $Logs", 'TV Library', 'OK', 'Error', 'Button1', 'DefaultDesktopOnly') | Out-Null
     exit 1
+}
+trap { Fail "Something went wrong while starting:`n$($_.Exception.Message)" }
+
+function App-Icon {
+    $ico = Get-ChildItem $Work -Filter 'tv-library-*.ico' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($ico) { New-Object System.Drawing.Icon($ico.FullName) }
 }
 
 function Test-Port($port) {
@@ -37,19 +59,61 @@ function Read-EnvValue($file, $key) {
     return $null
 }
 
-# Asked once, then kept in local-app/.env. Cancelling quits.
+# Asked once, then kept in local-app/.env. A real window (on top, in the
+# taskbar, with the app icon) so it can't hide behind others. Cancelling quits.
 function Ask-MongoUri($why) {
-    Add-Type -AssemblyName Microsoft.VisualBasic
     while ($true) {
-        $uri = [Microsoft.VisualBasic.Interaction]::InputBox(
-            "$why`n`nPaste your MongoDB Atlas connection string. Use the same one as your deployed backend to see the same library.`n`nIt starts with mongodb+srv:// and is saved only on this computer.",
-            'TV Library · Connect your database', '').Trim()
-        if (-not $uri) { exit 0 }
+        $form = New-Object System.Windows.Forms.Form
+        $form.Text = $PromptTitle
+        $form.StartPosition = 'CenterScreen'
+        $form.TopMost = $true
+        $form.ShowInTaskbar = $true
+        $form.FormBorderStyle = 'FixedDialog'
+        $form.MaximizeBox = $false; $form.MinimizeBox = $false
+        $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+        $form.ClientSize = New-Object System.Drawing.Size(540, 250)
+        $icon = App-Icon; if ($icon) { $form.Icon = $icon }
+
+        $label = New-Object System.Windows.Forms.Label
+        $label.Location = New-Object System.Drawing.Point(20, 16)
+        $label.Size = New-Object System.Drawing.Size(500, 100)
+        $label.Text = "$why`n`nPaste your MongoDB Atlas connection string (Atlas → your cluster → Connect → Drivers). Use the same one as your deployed backend to see the same library. It's saved only on this computer."
+
+        $box = New-Object System.Windows.Forms.TextBox
+        $box.Location = New-Object System.Drawing.Point(20, 124)
+        $box.Size = New-Object System.Drawing.Size(500, 28)
+        $box.UseSystemPasswordChar = $true
+
+        $show = New-Object System.Windows.Forms.CheckBox
+        $show.Location = New-Object System.Drawing.Point(20, 158)
+        $show.AutoSize = $true
+        $show.Text = 'Show'
+        $show.Add_CheckedChanged({ $box.UseSystemPasswordChar = -not $show.Checked })
+
+        $ok = New-Object System.Windows.Forms.Button
+        $ok.Text = 'Connect'; $ok.DialogResult = 'OK'
+        $ok.Location = New-Object System.Drawing.Point(330, 200); $ok.Size = New-Object System.Drawing.Size(92, 32)
+        $cancel = New-Object System.Windows.Forms.Button
+        $cancel.Text = 'Cancel'; $cancel.DialogResult = 'Cancel'
+        $cancel.Location = New-Object System.Drawing.Point(428, 200); $cancel.Size = New-Object System.Drawing.Size(92, 32)
+
+        $form.Controls.AddRange(@($label, $box, $show, $ok, $cancel))
+        $form.AcceptButton = $ok; $form.CancelButton = $cancel
+        $form.Add_Shown({
+            [TVLib.Win]::ShowWindow($form.Handle, 5) | Out-Null
+            [TVLib.Win]::SetForegroundWindow($form.Handle) | Out-Null
+            $form.Activate(); $box.Focus()
+        })
+
+        $result = $form.ShowDialog()
+        $uri = $box.Text.Trim()
+        $form.Dispose()
+        if ($result -ne [System.Windows.Forms.DialogResult]::OK -or -not $uri) { exit 0 }
         if ($uri -match '^mongodb(\+srv)?://') {
             Set-Content -Encoding ascii $Config "MONGO_URI=$uri"
             return $uri
         }
-        $why = "That doesn't look like a MongoDB connection string."
+        $why = "That doesn't look like a MongoDB connection string. It should start with mongodb+srv://"
     }
 }
 
@@ -110,15 +174,33 @@ function Run-Logged($dir, $command, $log) {
 $created = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Local\TVLibraryAppLauncher', [ref]$created)
 if (-not $created) {
-    if (Test-Port $WebPort) { Open-Window $WebUrl }
+    if (Test-Port $WebPort) { Open-Window $WebUrl; exit 0 }
+    # Still starting: bring the database prompt forward if that's what it's waiting on.
+    $prompt = [TVLib.Win]::FindWindow($null, $PromptTitle)
+    if ($prompt -ne [IntPtr]::Zero) {
+        [TVLib.Win]::ShowWindow($prompt, 9) | Out-Null
+        [TVLib.Win]::SetForegroundWindow($prompt) | Out-Null
+    }
     exit 0
 }
 
 try {
     # 1. Which database: local-app/.env, else the backend's own .env. A local
     #    address only works if a MongoDB is actually running on this computer.
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+        Start-Process 'https://nodejs.org/en/download'
+        Fail "TV Library needs Node.js on this computer.`n`nThe download page is open: install the LTS version, then open TV Library again."
+    }
+
     $MongoUri = Read-EnvValue $Config 'MONGO_URI'
-    if (-not $MongoUri) { $MongoUri = Read-EnvValue (Join-Path $Back '.env') 'MONGO_URI' }
+    $backEnv = Join-Path $Back '.env'
+    if (-not $MongoUri) {
+        # The backend's .env may hold both: a local MONGO_URI and the Atlas one.
+        $local = Read-EnvValue $backEnv 'MONGO_URI'
+        $atlas = Read-EnvValue $backEnv 'MONGO_URI_ATLAS'
+        $isLocal = $local -match '//(127\.0\.0\.1|localhost)[:/]?'
+        $MongoUri = if ($local -and (-not $isLocal -or (Test-Port 27017))) { $local } elseif ($atlas) { $atlas } else { $local }
+    }
     if (-not $MongoUri) {
         $MongoUri = Ask-MongoUri 'TV Library keeps your library in your MongoDB Atlas database.'
     } elseif ($MongoUri -match '//(127\.0\.0\.1|localhost)[:/]?' -and -not (Test-Port 27017)) {
@@ -198,5 +280,5 @@ try {
     $started | Where-Object { $_ -and -not $_.HasExited } | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
 }
 finally {
-    $mutex.ReleaseMutex()
+    if ($mutex) { $mutex.ReleaseMutex() }
 }

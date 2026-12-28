@@ -1,4 +1,4 @@
-# One-time setup: makes the app icon from the site's favicon and adds
+﻿# One-time setup: makes the app icon from the site's favicon and adds
 # "TV Library" shortcuts to the desktop and the Start menu. Safe to re-run.
 
 $ErrorActionPreference = 'Stop'
@@ -7,6 +7,12 @@ $Root   = Split-Path $AppDir -Parent
 $Work   = Join-Path $AppDir '.build'
 New-Item -ItemType Directory -Force $Work | Out-Null
 Add-Type -AssemblyName System.Drawing
+
+# Files copied from a downloaded zip are marked "from the internet", which makes
+# Windows warn or refuse to run the launcher. Clear that mark on the app's files.
+Get-ChildItem $Root -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notmatch '\\node_modules\\' } |
+    Unblock-File -ErrorAction SilentlyContinue
 
 # 1. Render favicon.svg to a 512 px PNG with headless Edge/Chrome. The image is
 #    pinned to the top-left: headless windows can be wider than asked, and the

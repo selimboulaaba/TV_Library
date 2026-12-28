@@ -34,6 +34,8 @@ The `local-streaming` branch runs the app on your own computer; your library sta
    In Atlas, Network Access must allow your IP address.
 3. Close the window and everything shuts down. `local-app/stop.ps1` does the same by hand. Logs are in `local-app/.build/logs`.
 
+To move it to another Windows computer: double-click `local-app/Make portable zip.cmd`, which puts **TV Library.zip** on the desktop (code plus your `.env` settings, without `node_modules`; keep it private). On the other computer, install [Node.js LTS](https://nodejs.org), unzip anywhere, double-click `local-app/Install.cmd`, then open **TV Library**. The first launch installs and builds everything and takes a few minutes.
+
 Vercel deployments are switched off for this branch in both `vercel.json` files.
 
 ## Technologies Used
