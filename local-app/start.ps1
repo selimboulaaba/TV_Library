@@ -1,7 +1,7 @@
 # TV Library as a desktop app.
-# Opens the app window right away (with a loading screen), starts MongoDB in
-# Docker, the API and the site in the background, and shuts it all down when
-# the last app window closes. Run install.ps1 once to get the shortcut.
+# Opens the app window right away (with a loading screen), starts the API and
+# the site in the background against your MongoDB Atlas database, and shuts it
+# all down when the last app window closes. Run install.ps1 once for the shortcut.
 
 $ErrorActionPreference = 'Stop'
 $AppDir   = $PSScriptRoot
@@ -15,7 +15,7 @@ $AppProfile = Join-Path $env:LOCALAPPDATA 'TVLibraryApp'
 $ApiPort  = 3050
 $WebPort  = 4173
 $WebUrl   = "http://localhost:$WebPort"
-$Mongo    = 'tvlib-mongo'
+$Config   = Join-Path $AppDir '.env' # MONGO_URI=mongodb+srv://… (git-ignored)
 
 New-Item -ItemType Directory -Force $Logs | Out-Null
 Add-Type -AssemblyName System.Windows.Forms
@@ -27,6 +27,36 @@ function Fail($message) {
 
 function Test-Port($port) {
     [bool](Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+}
+
+function Read-EnvValue($file, $key) {
+    if (-not (Test-Path $file)) { return $null }
+    foreach ($line in Get-Content $file) {
+        if ($line -match "^\s*$key\s*=\s*(.+?)\s*$") { return $Matches[1].Trim('"', "'") }
+    }
+    return $null
+}
+
+# Asked once, then kept in local-app/.env. Cancelling quits.
+function Ask-MongoUri($why) {
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    while ($true) {
+        $uri = [Microsoft.VisualBasic.Interaction]::InputBox(
+            "$why`n`nPaste your MongoDB Atlas connection string. Use the same one as your deployed backend to see the same library.`n`nIt starts with mongodb+srv:// and is saved only on this computer.",
+            'TV Library · Connect your database', '').Trim()
+        if (-not $uri) { exit 0 }
+        if ($uri -match '^mongodb(\+srv)?://') {
+            Set-Content -Encoding ascii $Config "MONGO_URI=$uri"
+            return $uri
+        }
+        $why = "That doesn't look like a MongoDB connection string."
+    }
+}
+
+function Close-Window {
+    Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" |
+        Where-Object { $_.CommandLine -like '*TVLibraryApp*' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 
 function Wait-For($test, $seconds, $what) {
@@ -85,23 +115,23 @@ if (-not $created) {
 }
 
 try {
-    # 1. The window first, on a loading screen that switches over when the site is up.
+    # 1. Which database: local-app/.env, else the backend's own .env. A local
+    #    address only works if a MongoDB is actually running on this computer.
+    $MongoUri = Read-EnvValue $Config 'MONGO_URI'
+    if (-not $MongoUri) { $MongoUri = Read-EnvValue (Join-Path $Back '.env') 'MONGO_URI' }
+    if (-not $MongoUri) {
+        $MongoUri = Ask-MongoUri 'TV Library keeps your library in your MongoDB Atlas database.'
+    } elseif ($MongoUri -match '//(127\.0\.0\.1|localhost)[:/]?' -and -not (Test-Port 27017)) {
+        $MongoUri = Ask-MongoUri 'No database is running on this computer, so TV Library will use your MongoDB Atlas database.'
+    }
+    # Fail fast on a wrong address or password instead of retrying for minutes.
+    if ($MongoUri -notmatch 'serverSelectionTimeoutMS') {
+        $MongoUri += $(if ($MongoUri -match '\?') { '&' } else { '?' }) + 'serverSelectionTimeoutMS=10000'
+    }
+
+    # 2. The window, on a loading screen that switches over when the site is up.
     $loading = ([Uri](Join-Path $AppDir 'loading.html')).AbsoluteUri + "?to=$([Uri]::EscapeDataString($WebUrl))"
     Open-Window $(if (Test-Port $WebPort) { $WebUrl } else { $loading })
-
-    # 2. MongoDB in Docker.
-    cmd /c "docker info >nul 2>&1"
-    if ($LASTEXITCODE -ne 0) {
-        $desktop = "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe"
-        if (-not (Test-Path $desktop)) { Fail 'Docker Desktop is needed for the database and was not found.' }
-        Start-Process $desktop
-        Wait-For { cmd /c "docker info >nul 2>&1"; $LASTEXITCODE -eq 0 } 180 'Docker Desktop'
-    }
-    cmd /c "docker start $Mongo >nul 2>&1"
-    if ($LASTEXITCODE -ne 0) {
-        if ((Run-Logged $Root "docker run -d --name $Mongo -p 127.0.0.1:27017:27017 -v tvlib-mongo-data:/data/db mongo:7" "$Logs\mongo.log") -ne 0) { Fail 'The database container could not start.' }
-    }
-    Wait-For { Test-Port 27017 } 60 'MongoDB'
 
     $started = @()
 
@@ -117,6 +147,8 @@ try {
         }
         $env:PORT = "$ApiPort"
         $env:FRONT_URL = $WebUrl
+        $env:MONGO_URI = $MongoUri
+        Remove-Item "$Logs\api.log", "$Logs\api-error.log" -ErrorAction SilentlyContinue
         $started += Start-Process node -ArgumentList "`"$(Join-Path $Back 'dist\main.js')`"" -WorkingDirectory $Back -WindowStyle Hidden -PassThru `
             -RedirectStandardOutput "$Logs\api.log" -RedirectStandardError "$Logs\api-error.log"
     }
@@ -137,7 +169,23 @@ try {
             -RedirectStandardOutput "$Logs\web.log" -RedirectStandardError "$Logs\web-error.log"
     }
 
-    Wait-For { Test-Port $ApiPort } 90 'The API'
+    # The API only listens once it has reached the database; watch its log for
+    # a refused connection so a bad string or a blocked IP gets a clear message.
+    $deadline = (Get-Date).AddSeconds(90)
+    while (-not (Test-Port $ApiPort)) {
+        $log = (@("$Logs\api.log", "$Logs\api-error.log") | Where-Object { Test-Path $_ } | ForEach-Object { Get-Content $_ -Raw }) -join "`n"
+        if ($log -match 'Unable to connect to the database|bad auth|Authentication failed|querySrv|ENOTFOUND|MongoParseError|whitelist|ECONNREFUSED') {
+            $started | Where-Object { $_ -and -not $_.HasExited } | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+            Close-Window
+            Remove-Item $Config -ErrorAction SilentlyContinue
+            Fail ("TV Library couldn't reach your MongoDB Atlas database.`n`n" +
+                "• Check the username and password in the connection string.`n" +
+                "• In Atlas, open Network Access and allow your current IP address.`n`n" +
+                "You'll be asked for the connection string again next time.")
+        }
+        if ((Get-Date) -gt $deadline) { Close-Window; Fail "The API didn't start in time." }
+        Start-Sleep -Milliseconds 500
+    }
     Wait-For { Test-Port $WebPort } 60 'The site'
 
     # 5. Stay until the last app window closes, then shut down what we started.
@@ -148,7 +196,6 @@ try {
         Start-Sleep -Seconds 2
     }
     $started | Where-Object { $_ -and -not $_.HasExited } | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
-    cmd /c "docker stop $Mongo >nul 2>&1"
 }
 finally {
     $mutex.ReleaseMutex()

@@ -30,10 +30,10 @@
   <p id="step" role="status">Starting up…</p>
 </main>
 <script>
-  // Waits for the local site, then switches to it. The launcher starts Docker,
-  // the API and the site behind this screen; the first run builds everything.
+  // Waits for the local site, then switches to it. The launcher starts the API
+  // and the site behind this screen; the first run builds everything.
   const target = new URLSearchParams(location.search).get('to') || 'http://localhost:4173'
-  const steps = ['Starting up…', 'Waking the database…', 'Starting the library…', 'Almost there…', 'First launch builds the app, this takes a minute…']
+  const steps = ['Starting up…', 'Connecting to your database…', 'Starting the library…', 'Almost there…', 'First launch builds the app, this takes a minute…']
   const started = Date.now()
   const step = document.getElementById('step')
   const tick = () => {

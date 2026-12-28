@@ -27,10 +27,11 @@ Passwords are hashed with scrypt. Older plain-text passwords keep working and ar
 
 ## Run it as a desktop app (Windows)
 
-The `local-streaming` branch runs entirely on your own computer. It needs Node.js, Docker Desktop (for MongoDB) and Microsoft Edge or Chrome, plus `front_library/.env` with `VITE_TOKEN_TMDB`.
+The `local-streaming` branch runs the app on your own computer; your library stays in your MongoDB Atlas database. It needs Node.js, Microsoft Edge or Chrome, a MongoDB Atlas database, and `front_library/.env` with `VITE_TOKEN_TMDB`.
 
 1. Run `local-app/install.ps1` once (right-click → Run with PowerShell). It adds a **TV Library** shortcut to the desktop and the Start menu.
-2. Open **TV Library**. It starts the database, the API (port 3050) and the site (port 4173), and opens them in their own window. The first launch builds the app and takes about a minute.
+2. Open **TV Library**. The first time, paste your Atlas connection string; it is saved in `local-app/.env` (git-ignored). It then starts the API (port 3050) and the site (port 4173) and opens them in their own window. The first launch builds the app and takes about a minute.
+   In Atlas, Network Access must allow your IP address.
 3. Close the window and everything shuts down. `local-app/stop.ps1` does the same by hand. Logs are in `local-app/.build/logs`.
 
 Vercel deployments are switched off for this branch in both `vercel.json` files.
