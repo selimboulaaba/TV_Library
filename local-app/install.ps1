@@ -123,6 +123,9 @@ foreach ($folder in $targets) {
     $link.Save()
 }
 
+# Rendering leftovers: the headless browser profile and the source image.
+Remove-Item (Join-Path $Work 'icon-render'), (Join-Path $Work 'icon.html'), $png -Recurse -Force -ErrorAction SilentlyContinue
+
 # 4. Ask Explorer to drop cached icons so the new one shows right away.
 Start-Process "$env:WINDIR\System32\ie4uinit.exe" -ArgumentList '-show' -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue
 
