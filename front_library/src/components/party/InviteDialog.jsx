@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { FiCheck, FiX } from 'react-icons/fi'
+import { FiX } from 'react-icons/fi'
 import { getFriends } from '../../lib/social'
 import { notify } from '../../lib/notify'
 import Avatar from '../ui/Avatar'
 import Button, { IconButton } from '../ui/Button'
+import Checkbox from '../ui/Checkbox'
 import Heading from '../ui/Heading'
 
 // Pick friends to invite; they get a card with a Join button wherever they
@@ -59,23 +60,13 @@ export default function InviteDialog({ open, onClose, party }) {
                         const on = picked.has(id)
                         return (
                             <li key={id}>
-                                <button
-                                    type="button"
-                                    role="checkbox"
-                                    aria-checked={on}
-                                    disabled={isHere}
-                                    onClick={() => toggle(id)}
-                                    className="w-full flex items-center gap-3 px-2 py-2 rounded-xl text-left hover:bg-veil/[0.05] disabled:opacity-50 disabled:hover:bg-transparent"
-                                >
+                                <Checkbox checked={on} disabled={isHere} onChange={() => toggle(id)}>
                                     <Avatar seed={f.avatarSeed} size="md" />
                                     <span className="flex-1 min-w-0">
                                         <span className="block text-[15px] font-medium truncate">{f.username}</span>
                                         <span className="block text-[13px] text-bone-dim truncate">{isHere ? 'Already here' : f.now ? `Watching ${f.now.title}` : ' '}</span>
                                     </span>
-                                    <span className={'grid place-items-center w-6 h-6 rounded-md border ' + (on ? 'bg-marquee border-marquee text-marquee-ink' : 'border-ink-500')}>
-                                        {on && <FiCheck className="w-4 h-4" aria-hidden="true" />}
-                                    </span>
-                                </button>
+                                </Checkbox>
                             </li>
                         )
                     })}

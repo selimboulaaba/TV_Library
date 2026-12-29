@@ -1,9 +1,10 @@
 // Third-party embed players, keyed by TMDB id, best first. These hosts move
 // domains often; when one stops loading, update or remove it here.
-//   movie(id, start) / tv(id, season, episode, start) → iframe URL
+//   movie(id) / tv(id, season, episode) → iframe URL
 //   tracks: the player reports its position back, so your spot saves itself
-//   resumes: it accepts a start time, so reopening picks up where you stopped
-const at = (start, name = 'startAt', sep = '?') => (start ? `${sep}${name}=${Math.floor(start)}` : '')
+//   resumes: it accepts a start time (?startAt=), so reopening picks up where you stopped
+//   autoplay: the query parameter that starts playback on load, so a watch
+//     party sync can start everyone's player without anyone pressing play
 
 export const SOURCES = [
     {
@@ -11,24 +12,27 @@ export const SOURCES = [
         label: 'VidLink',
         tracks: true,
         resumes: true,
-        movie: (id, start) => `https://vidlink.pro/movie/${id}${at(start)}`,
-        tv: (id, s, e, start) => `https://vidlink.pro/tv/${id}/${s}/${e}${at(start)}`,
+        autoplay: 'autoplay',
+        movie: (id) => `https://vidlink.pro/movie/${id}`,
+        tv: (id, s, e) => `https://vidlink.pro/tv/${id}/${s}/${e}`,
     },
     {
         id: 'vidfast',
         label: 'VidFast',
         tracks: true,
         resumes: true,
-        movie: (id, start) => `https://vidfast.vc/movie/${id}${at(start)}`,
-        tv: (id, s, e, start) => `https://vidfast.vc/tv/${id}/${s}/${e}${at(start)}`,
+        autoplay: 'autoPlay',
+        movie: (id) => `https://vidfast.vc/movie/${id}`,
+        tv: (id, s, e) => `https://vidfast.vc/tv/${id}/${s}/${e}`,
     },
     {
         id: 'vidnest',
         label: 'VidNest',
         tracks: true,
         resumes: true,
-        movie: (id, start) => `https://vidnest.fun/movie/${id}${at(start)}`,
-        tv: (id, s, e, start) => `https://vidnest.fun/tv/${id}/${s}/${e}${at(start)}`,
+        autoplay: 'autoplay',
+        movie: (id) => `https://vidnest.fun/movie/${id}`,
+        tv: (id, s, e) => `https://vidnest.fun/tv/${id}/${s}/${e}`,
     },
     {
         id: 'vidrock',
@@ -55,8 +59,8 @@ export const SOURCES = [
         id: 'vidup',
         label: 'VidUp',
         resumes: true,
-        movie: (id, start) => `https://vidup.to/movie/${id}${at(start)}`,
-        tv: (id, s, e, start) => `https://vidup.to/tv/${id}/${s}/${e}${at(start)}`,
+        movie: (id) => `https://vidup.to/movie/${id}`,
+        tv: (id, s, e) => `https://vidup.to/tv/${id}/${s}/${e}`,
     },
     {
         id: 'vsembed',
@@ -84,8 +88,18 @@ export const SOURCES = [
     },
 ]
 
-export const sourceUrl = (source, type, id, season, episode, start) =>
-    type === 'TV_SERIE' ? source.tv(id, season, episode, start) : source.movie(id, start)
+// Servers a watch party can start by itself: they jump to a time and autoplay.
+export const autoSyncs = (source) => Boolean(source.autoplay && source.resumes)
+export const AUTO_SYNC_LABELS = SOURCES.filter(autoSyncs).map(s => s.label)
+const list = (names) => names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names[0] || ''
+export const AUTO_SYNC_LIST = list(AUTO_SYNC_LABELS)
+
+export const sourceUrl = (source, type, id, season, episode, start, autoplay = false) => {
+    const url = new URL(type === 'TV_SERIE' ? source.tv(id, season, episode) : source.movie(id))
+    if (source.resumes && start) url.searchParams.set('startAt', String(Math.floor(start)))
+    if (source.autoplay && autoplay) url.searchParams.set(source.autoplay, 'true')
+    return url.href
+}
 
 // Players announce their position in one of three shapes:
 //   { type: 'PLAYER_EVENT', data: { event, currentTime, duration } }   most players

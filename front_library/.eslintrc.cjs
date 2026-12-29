@@ -20,5 +20,18 @@ module.exports = {
       'warn',
       { allowConstantExport: true },
     ],
+    // Native controls live only in the ui/ primitives (Button, IconButton,
+    // Pressable, TextField, Select, ChoiceGroup, Switch, Checkbox); the rest
+    // of the app composes those so every control looks and behaves the same.
+    'no-restricted-syntax': [
+      'error',
+      {
+        selector: 'JSXOpeningElement[name.name=/^(button|input|select|textarea|option|label)$/]',
+        message: 'Use a component from src/components/ui (Button, Pressable, TextField, Select, ChoiceGroup, Switch, Checkbox) instead of a native control.',
+      },
+    ],
   },
+  overrides: [
+    { files: ['src/components/ui/**'], rules: { 'no-restricted-syntax': 'off' } },
+  ],
 }

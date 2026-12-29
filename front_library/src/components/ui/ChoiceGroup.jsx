@@ -4,7 +4,8 @@ import { useRef } from 'react'
 //  segmented — joined buttons in a track (type filter, grid/list)
 //  chips     — separate pills that wrap (status picker, discover type)
 //  tabs      — underlined tabs with counts (library status)
-// options: [{ value, label?, icon?: ReactNode, count?, aria? }]
+// options: [{ value, label?, icon?: ReactNode, after?: ReactNode | (on) => ReactNode, count?, aria? }]
+// `after` sits behind the label (status badges); as a function it can restyle for the selected look.
 // Arrow keys move the selection, as native radio groups do.
 export default function ChoiceGroup({ options, value, onChange, label, variant = 'segmented', size = 'md', className = '' }) {
     const ref = useRef(null)
@@ -61,6 +62,7 @@ export default function ChoiceGroup({ options, value, onChange, label, variant =
                     >
                         {o.icon}
                         {o.label}
+                        {typeof o.after === 'function' ? o.after(on) : o.after}
                         {o.count != null && <span className={'tnum text-[13px] ' + (on && variant === 'chips' ? 'opacity-70' : 'text-bone-dim')}>{o.count}</span>}
                         {variant === 'tabs' && (
                             <span className={'absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-marquee transition-opacity ' + (on ? 'opacity-100' : 'opacity-0')} />

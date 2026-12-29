@@ -153,6 +153,7 @@ export function useParty(partyId) {
         leaveCall: () => callRef.current.stop(),
         setMic: (on) => callRef.current.setMic(on),
         setCam: (on) => callRef.current.setCam(on),
+        pickDevice: (kind, deviceId) => callRef.current.switchDevice(kind, deviceId),
     }), [change, partyId])
 
     return { status, message, party, members, messages, cue, call: call || callRef.current.snapshot(), myId, report, local, ...actions }

@@ -20,6 +20,43 @@ const ICE_SERVERS = [
 ]
 const RETRY_MS = 12000
 
+// The microphone and camera picked in the call settings, remembered per
+// browser. Empty means the system default.
+const PREF_KEYS = { audio: 'call.mic', video: 'call.cam' }
+export const getDevicePref = (kind) => { try { return localStorage.getItem(PREF_KEYS[kind]) || '' } catch { return '' } }
+export const setDevicePref = (kind, id) => { try { id ? localStorage.setItem(PREF_KEYS[kind], id) : localStorage.removeItem(PREF_KEYS[kind]) } catch { /* private mode */ } }
+
+const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+const VIDEO = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } }
+
+// getUserMedia with the picked devices. One that's gone (unplugged, or the
+// id changed) falls back to the default instead of failing the call.
+async function capture({ audio = false, video = false }) {
+    const mic = audio && getDevicePref('audio'), cam = video && getDevicePref('video')
+    const constraints = (pick) => ({
+        audio: audio ? { ...AUDIO, ...(pick && mic ? { deviceId: { exact: mic } } : {}) } : false,
+        video: video ? { ...VIDEO, ...(pick && cam ? { deviceId: { exact: cam } } : {}) } : false,
+    })
+    try {
+        return await navigator.mediaDevices.getUserMedia(constraints(true))
+    } catch (err) {
+        if (!(mic || cam) || !['OverconstrainedError', 'NotFoundError', 'NotReadableError'].includes(err?.name)) throw err
+        return navigator.mediaDevices.getUserMedia(constraints(false))
+    }
+}
+
+// Microphones and cameras on this computer. Names only show once the site
+// has been allowed to use them.
+export async function listDevices() {
+    const all = await navigator.mediaDevices?.enumerateDevices?.().catch(() => []) || []
+    const named = (list, word) => list.map((d, i) => ({ id: d.deviceId, label: d.label || `${word} ${i + 1}` }))
+    return {
+        mics: named(all.filter(d => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications'), 'Microphone'),
+        cams: named(all.filter(d => d.kind === 'videoinput'), 'Camera'),
+        labelled: all.some(d => d.label),
+    }
+}
+
 const randomId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
 
 // The whole description in one message, instead of trickling candidates one
@@ -63,13 +100,12 @@ export class PartyCall {
     async start({ video }) {
         this.error = ''
         let stream = null
-        const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
         try {
-            stream = await navigator.mediaDevices.getUserMedia({ audio, video: video ? { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } } : false })
+            stream = await capture({ audio: true, video })
         } catch (err) {
             // No camera, or camera refused: fall back to voice only.
             if (video) {
-                try { stream = await navigator.mediaDevices.getUserMedia({ audio }) } catch { /* handled below */ }
+                try { stream = await capture({ audio: true }) } catch { /* handled below */ }
                 if (stream) this.error = "Your camera isn't available, so you joined with voice only."
             }
             if (!stream) {
@@ -83,17 +119,48 @@ export class PartyCall {
         this.local = stream
         this.mic = stream.getAudioTracks().length > 0
         this.cam = stream.getVideoTracks().length > 0
-        // A device unplugged or taken by another app ends its track on its own.
-        stream.getTracks().forEach(t => t.addEventListener('ended', () => {
-            if (this.local !== stream) return
-            if (t.kind === 'video') { this.cam = false; this.error = 'Your camera stopped. Turn it back on to rejoin with video.' }
-            else { this.mic = false; this.error = 'Your microphone stopped. Leave the call and join again to fix it.' }
-            stream.removeTrack(t)
-            this.onChange()
-        }))
+        stream.getTracks().forEach(t => this.watch(t))
         this.callId = randomId()
         this.onChange()
         return true
+    }
+
+    // A device unplugged or taken by another app ends its track on its own.
+    watch(t) {
+        t.addEventListener('ended', () => {
+            if (!this.local?.getTracks().includes(t)) return
+            if (t.kind === 'video') { this.cam = false; this.error = 'Your camera stopped. Turn it back on to rejoin with video.' }
+            else { this.mic = false; this.error = 'Your microphone stopped. Leave the call and join again to fix it.' }
+            this.local.removeTrack(t)
+            this.onChange()
+        })
+    }
+
+    // Picking another microphone or camera mid-call swaps the track in every
+    // connection, without reconnecting anyone.
+    async switchDevice(kind, deviceId) {
+        setDevicePref(kind, deviceId)
+        const old = kind === 'audio' ? this.local?.getAudioTracks()[0] : this.local?.getVideoTracks()[0]
+        if (!old) { this.onChange(); return }
+        let track
+        try {
+            track = (await capture({ [kind]: true }))[kind === 'audio' ? 'getAudioTracks' : 'getVideoTracks']()[0]
+        } catch {
+            this.error = kind === 'audio' ? "That microphone isn't available." : "That camera isn't available."
+            this.onChange()
+            return
+        }
+        track.enabled = old.enabled
+        for (const { pc } of this.peers.values()) {
+            const sender = pc.getSenders().find(s => s.track === old)
+            if (sender) await sender.replaceTrack(track).catch(() => {})
+        }
+        // A new stream object, so <video> elements pick the new track up.
+        this.local = new MediaStream([...this.local.getTracks().filter(t => t !== old), track])
+        old.stop()
+        this.watch(track)
+        this.error = ''
+        this.onChange()
     }
 
     stop() {

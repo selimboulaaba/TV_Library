@@ -146,7 +146,8 @@ function Find-Browser {
 function Open-Window($url) {
     $browser = Find-Browser
     if (-not $browser) { Fail 'Microsoft Edge or Google Chrome is needed to open the app window.' }
-    Start-Process $browser -ArgumentList @("--app=$url", "--user-data-dir=`"$AppProfile`"", '--no-first-run', '--no-default-browser-check', '--window-size=1440,900')
+    # Autoplay without a click: a watch party sync starts everyone's player by itself.
+    Start-Process $browser -ArgumentList @("--app=$url", "--user-data-dir=`"$AppProfile`"", '--no-first-run', '--no-default-browser-check', '--window-size=1440,900', '--autoplay-policy=no-user-gesture-required')
 }
 
 function Window-Open {
@@ -180,8 +181,14 @@ if (-not $created) {
     if ($prompt -ne [IntPtr]::Zero) {
         [TVLib.Win]::ShowWindow($prompt, 9) | Out-Null
         [TVLib.Win]::SetForegroundWindow($prompt) | Out-Null
+        exit 0
     }
-    exit 0
+    # Still starting, with its loading window up: nothing to add.
+    if (Window-Open) { exit 0 }
+    # No window and no site: the last session's launcher is still winding down
+    # after a Quit. Wait for it to let go, then start a fresh session.
+    try { $owned = $mutex.WaitOne(20000) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
+    if (-not $owned) { exit 0 }
 }
 
 try {
@@ -212,7 +219,7 @@ try {
     }
 
     # 2. The window, on a loading screen that switches over when the site is up.
-    $loading = ([Uri](Join-Path $AppDir 'loading.html')).AbsoluteUri + "?to=$([Uri]::EscapeDataString($WebUrl))"
+    $loading = ([Uri](Join-Path $AppDir 'loading.html')).AbsoluteUri + "?to=$([Uri]::EscapeDataString($WebUrl))&api=$([Uri]::EscapeDataString("http://localhost:$ApiPort"))"
     Open-Window $(if (Test-Port $WebPort) { $WebUrl } else { $loading })
 
     $started = @()
@@ -230,6 +237,7 @@ try {
         $env:PORT = "$ApiPort"
         $env:FRONT_URL = $WebUrl
         $env:MONGO_URI = $MongoUri
+        $env:LOCAL_APP_STOP = Join-Path $AppDir 'stop.ps1'
         Remove-Item "$Logs\api.log", "$Logs\api-error.log" -ErrorAction SilentlyContinue
         $started += Start-Process node -ArgumentList "`"$(Join-Path $Back 'dist\main.js')`"" -WorkingDirectory $Back -WindowStyle Hidden -PassThru `
             -RedirectStandardOutput "$Logs\api.log" -RedirectStandardError "$Logs\api-error.log"
@@ -243,6 +251,7 @@ try {
         $stamp = Join-Path $Work 'web.stamp'
         if ((Needs-Build (Join-Path $Front 'src') $stamp) -or -not (Test-Path (Join-Path $WebOut 'index.html'))) {
             $env:VITE_BACK_URL = "http://localhost:$ApiPort"
+            $env:VITE_LOCAL_APP = '1' # shows the Quit button
             if ((Run-Logged $Front "npx vite build --outDir `"$WebOut`" --emptyOutDir" "$Logs\web-build.log") -ne 0) { Fail 'Building the site failed.' }
             New-Item -ItemType File -Force $stamp | Out-Null
         }

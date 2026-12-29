@@ -31,29 +31,35 @@ function useSpeaking(stream, enabled = true) {
     return speaking
 }
 
-// Always muted: sound plays through <Sound>, so voices aren't heard twice.
+// Always muted: sound plays through <CallAudio>, so voices aren't heard twice.
 function Video({ stream, mirror }) {
     const ref = useRef(null)
     useEffect(() => { if (ref.current && ref.current.srcObject !== stream) ref.current.srcObject = stream }, [stream])
     return <video ref={ref} autoPlay playsInline muted className={'absolute inset-0 w-full h-full object-cover ' + (mirror ? '-scale-x-100' : '')} />
 }
 
-// Remote sound plays through its own element, whatever the tile shows.
+// Remote sound plays through its own element, whatever the tiles show.
 function Sound({ stream }) {
     const ref = useRef(null)
     useEffect(() => { if (ref.current && ref.current.srcObject !== stream) ref.current.srcObject = stream }, [stream])
     return <audio ref={ref} autoPlay />
 }
 
-function Tile({ member, stream, local, state, mic, cam }) {
+// Everyone's voice, once, wherever their tiles are shown (or not shown).
+export function CallAudio({ party }) {
+    const { call } = party
+    if (!call.active) return null
+    return call.remotes.map(r => <Sound key={r.userId} stream={r.stream} />)
+}
+
+function Tile({ member, stream, local, state, mic, cam, fill }) {
     const speaking = useSpeaking(stream, mic)
     const showVideo = cam && stream?.getVideoTracks().some(t => t.readyState === 'live')
     return (
-        <li className={'relative shrink-0 w-40 sm:w-48 aspect-video rounded-xl overflow-hidden bg-ink-700 ring-2 transition-[box-shadow] ' + (speaking ? 'ring-status-completed' : 'ring-transparent')}>
+        <li className={'relative aspect-video rounded-xl overflow-hidden bg-ink-700 ' + (fill ? 'w-full' : 'shrink-0 w-40 sm:w-48')}>
             {showVideo
                 ? <Video stream={stream} mirror={local} />
                 : <span className="absolute inset-0 grid place-items-center"><Avatar seed={member.avatarSeed} size="lg" /></span>}
-            {!local && stream && <Sound stream={stream} />}
             <span className="absolute left-1.5 bottom-1.5 right-1.5 flex items-center gap-1.5 min-w-0">
                 <span className="inline-flex items-center gap-1 max-w-full h-6 px-2 rounded-full bg-scrim/70 backdrop-blur text-[12px] font-medium text-on-scrim truncate">
                     {!mic && <FiMicOff className="w-3 h-3 shrink-0 text-danger" aria-label="muted" />}
@@ -65,12 +71,16 @@ function Tile({ member, stream, local, state, mic, cam }) {
                     {state === 'failed' ? <FiAlertTriangle className="w-3.5 h-3.5 text-accent" /> : <FiLoader className="w-3.5 h-3.5 animate-spin" />}
                 </span>
             )}
+            {/* The speaking ring sits inside the tile, over the video: an outer
+                ring gets clipped by the scrolling row around the tiles. */}
+            <span aria-hidden="true" className={'pointer-events-none absolute inset-0 rounded-xl ring-[3px] ring-inset transition-[box-shadow] duration-150 ' + (speaking ? 'ring-status-completed' : 'ring-transparent')} />
         </li>
     )
 }
 
-// Faces and voices of everyone in the call, under the player.
-export default function CallStrip({ party }) {
+// Faces of everyone in the call: a row under the player, or a grid in the
+// fullscreen side panel. Their voices play through <CallAudio>.
+export default function CallStrip({ party, grid = false }) {
     const { call, members, myId } = party
     const inCall = members.filter(m => m.callId && String(m.userId) !== String(myId))
     if (!call.active && !inCall.length) return null
@@ -78,11 +88,11 @@ export default function CallStrip({ party }) {
     const remotes = new Map(call.remotes.map(r => [String(r.userId), r]))
 
     return (
-        <ul className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1" aria-label="Call">
-            {call.active && me && <Tile member={me} stream={call.local} local state="connected" mic={call.mic} cam={call.cam} />}
+        <ul className={grid ? 'grid grid-cols-2 gap-2' : 'flex gap-2.5 overflow-x-auto no-scrollbar pb-1'} aria-label="Call">
+            {call.active && me && <Tile member={me} stream={call.local} local state="connected" mic={call.mic} cam={call.cam} fill={grid} />}
             {inCall.map(m => {
                 const r = call.active ? remotes.get(String(m.userId)) : null
-                return <Tile key={m.userId} member={m} stream={r?.stream} state={call.active ? r?.state || 'connecting' : 'connected'} mic={m.mic} cam={m.cam && Boolean(r)} />
+                return <Tile key={m.userId} member={m} stream={r?.stream} state={call.active ? r?.state || 'connecting' : 'connected'} mic={m.mic} cam={m.cam && Boolean(r)} fill={grid} />
             })}
         </ul>
     )

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FiCheck, FiChevronDown } from 'react-icons/fi'
-import usePopover, { panelClass } from './usePopover'
+import usePopover, { panelClass, popoverRoot } from './usePopover'
 
 const SIZES = {
     sm: 'h-9 pl-3 pr-2.5 text-sm rounded-lg gap-2',
@@ -124,7 +124,7 @@ export default function Select({
                         )
                     })}
                 </ul>,
-                document.body
+                popoverRoot()
             )}
         </div>
     )

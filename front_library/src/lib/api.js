@@ -32,3 +32,7 @@ export const updateTitle = (id, changes) => http.patch('/' + id, changes).then(r
 export const refreshTitleMeta = (id, meta) => http.patch(`/${id}/meta`, meta).then(r => r.data)
 
 export const removeTitle = (id) => http.delete('/' + id).then(r => r.data)
+
+// Desktop app only: closes the window and stops the local API and site.
+export const isLocalApp = import.meta.env.VITE_LOCAL_APP === '1'
+export const quitApp = () => axios.post(import.meta.env.VITE_BACK_URL + '/app/quit').then(r => r.data)

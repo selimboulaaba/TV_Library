@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import usePopover, { panelClass } from './ui/usePopover'
+import usePopover, { panelClass, popoverRoot } from './ui/usePopover'
+import Pressable from './ui/Pressable'
 
 // Action menu opened from any trigger. The trigger is rendered by the caller
 // via a render prop so it can be any button style.
@@ -44,7 +45,7 @@ export default function Menu({ trigger, children, align = 'end', label }) {
                 >
                     {typeof children === 'function' ? children({ close }) : children}
                 </div>,
-                document.body
+                popoverRoot()
             )}
         </>
     )
@@ -52,8 +53,7 @@ export default function Menu({ trigger, children, align = 'end', label }) {
 
 export function MenuItem({ icon: Icon, children, onSelect, close, checked, tone, disabled }) {
     return (
-        <button
-            type="button"
+        <Pressable
             role="menuitem"
             disabled={disabled}
             onClick={() => { close?.(); onSelect?.() }}
@@ -65,7 +65,7 @@ export function MenuItem({ icon: Icon, children, onSelect, close, checked, tone,
             {Icon && <span className="w-4 h-4 grid place-items-center shrink-0">{typeof Icon === 'function' ? <Icon className="w-4 h-4" /> : Icon}</span>}
             <span className="flex-1">{children}</span>
             {checked && <span className="w-1.5 h-1.5 rounded-full bg-marquee" aria-label="current" />}
-        </button>
+        </Pressable>
     )
 }
 

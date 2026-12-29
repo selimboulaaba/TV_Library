@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { FiMic, FiMicOff, FiVideo, FiVideoOff, FiPhoneOff, FiSend, FiUserPlus, FiRefreshCw } from 'react-icons/fi'
+import { FiMic, FiMicOff, FiVideo, FiVideoOff, FiPhoneOff, FiSend, FiUserPlus, FiRefreshCw, FiSettings, FiZap, FiPlay } from 'react-icons/fi'
 import Avatar from '../ui/Avatar'
 import Button, { IconButton } from '../ui/Button'
+import Select from '../ui/Select'
+import TextField from '../ui/TextField'
 import { clock, displayEpisode } from '../../lib/format'
+import { getDevicePref, listDevices } from '../../lib/call'
+import { AUTO_SYNC_LIST } from '../../lib/sources'
 
 // Where someone's player is compared with yours: "in sync", "4s ahead",
 // "paused", or the episode they're on if it isn't yours.
@@ -16,6 +20,8 @@ function syncLabel(member, mine, isMe) {
     if (Math.abs(diff) <= 2) return { text: 'In sync', tone: 'ok' }
     return { text: `${Math.abs(diff)}s ${diff > 0 ? 'ahead' : 'behind'}`, tone: Math.abs(diff) > 10 ? 'warn' : 'dim' }
 }
+
+const CUE_LEAD_S = 6 // the server starts a sync's countdown this far ahead (PartyService CUE_LEAD_MS)
 
 const TONES = { ok: 'text-status-completed', warn: 'text-accent', dim: 'text-bone-dim' }
 
@@ -54,10 +60,46 @@ function People({ party, onInvite }) {
     )
 }
 
-function CallControls({ party }) {
+// Which microphone and camera the call uses.
+function DeviceSettings({ party }) {
+    const [devices, setDevices] = useState(null)
+    const [picked, setPicked] = useState(() => ({ audio: getDevicePref('audio'), video: getDevicePref('video') }))
+
+    useEffect(() => {
+        const load = () => listDevices().then(setDevices)
+        load()
+        navigator.mediaDevices?.addEventListener?.('devicechange', load)
+        return () => navigator.mediaDevices?.removeEventListener?.('devicechange', load)
+    }, [party.call.active])
+
+    const pick = (kind, id) => { setPicked(p => ({ ...p, [kind]: id })); party.pickDevice(kind, id) }
+    const field = (kind, label, list) => (
+        <Select
+            label={label}
+            hideLabel={false}
+            size="sm"
+            value={list.some(d => d.id === picked[kind]) ? picked[kind] : ''}
+            onChange={(id) => pick(kind, id)}
+            options={[{ value: '', label: 'System default' }, ...list.map(d => ({ value: d.id, label: d.label }))]}
+        />
+    )
+
+    if (!devices) return null
+    return (
+        <div className="mt-3 flex flex-col gap-2.5 rounded-xl bg-veil/[0.04] p-3">
+            {field('audio', 'Microphone', devices.mics)}
+            {field('video', 'Camera', devices.cams)}
+            {!devices.labelled && <p className="text-[12px] text-bone-dim">Device names show once you've joined the call and allowed access.</p>}
+        </div>
+    )
+}
+
+export function CallControls({ party }) {
     const { call } = party
     const [busy, setBusy] = useState(false)
+    const [settings, setSettings] = useState(false)
     const join = async (video) => { setBusy(true); await party.joinCall(video); setBusy(false) }
+    const gear = <IconButton variant={settings ? 'soft' : 'ghost'} icon={FiSettings} label="Microphone and camera" aria-expanded={settings} onClick={() => setSettings(o => !o)} />
 
     return (
         <section aria-label="Call" className="py-3 border-y border-veil/[0.06]">
@@ -65,21 +107,25 @@ function CallControls({ party }) {
                 <div className="flex flex-wrap items-center gap-2">
                     <Button size="sm" variant="primary" icon={FiMic} loading={busy} onClick={() => join(false)}>Join voice</Button>
                     <Button size="sm" icon={FiVideo} disabled={busy} onClick={() => join(true)}>With camera</Button>
+                    <span className="flex-1" />
+                    {gear}
                 </div>
             ) : (
                 <div className="flex items-center gap-2">
                     <IconButton variant={call.mic ? 'soft' : 'ghost'} icon={call.mic ? FiMic : FiMicOff} label={call.mic ? 'Mute' : 'Unmute'} onClick={() => party.setMic(!call.mic)} className={call.mic ? '' : '!text-danger'} />
                     <IconButton variant={call.cam ? 'soft' : 'ghost'} icon={call.cam ? FiVideo : FiVideoOff} label={call.cam ? 'Turn camera off' : 'Turn camera on'} onClick={() => party.setCam(!call.cam)} />
-                    <span className="flex-1 text-[13px] text-bone-muted">In the call</span>
-                    <Button size="sm" variant="danger" icon={FiPhoneOff} onClick={party.leaveCall}>Leave call</Button>
+                    {gear}
+                    <span className="flex-1" />
+                    <Button size="sm" variant="danger" icon={FiPhoneOff} onClick={party.leaveCall}>Leave</Button>
                 </div>
             )}
+            {settings && <DeviceSettings party={party} />}
             {call.error && <p className="mt-2 text-[13px] text-accent">{call.error}</p>}
         </section>
     )
 }
 
-function Chat({ party }) {
+export function Chat({ party }) {
     const { messages, myId } = party
     const [text, setText] = useState('')
     const [sending, setSending] = useState(false)
@@ -121,15 +167,16 @@ function Chat({ party }) {
                     ))}
             </ol>
             <form onSubmit={submit} className="flex items-center gap-2 pt-2">
-                <label htmlFor="party-chat" className="sr-only">Message</label>
-                <input
-                    id="party-chat"
+                <TextField
+                    label="Message"
+                    hideLabel
+                    size="sm"
                     value={text}
                     onChange={(e) => setText(e.target.value)}
                     maxLength={500}
                     autoComplete="off"
                     placeholder="Message"
-                    className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-ink-700 border border-ink-600 hover:border-ink-500 focus:border-ring outline-none text-sm text-bone placeholder:text-bone-dim"
+                    className="flex-1"
                 />
                 <IconButton type="submit" icon={FiSend} label="Send" variant="primary" disabled={!text.trim() || sending} />
             </form>
@@ -137,19 +184,42 @@ function Chat({ party }) {
     )
 }
 
-// Sync controls under the player: send everyone to your spot.
-export function SyncBar({ party, liveTime, canTrack }) {
+// Sync controls under the player: send everyone to your spot. Players that
+// can be started from here begin playing on their own when the countdown ends.
+// Says whether this server syncs by itself or needs everyone to press play.
+function SyncMode({ autoStarts, canTrack, sourceLabel, short }) {
+    const badge = autoStarts
+        ? <span className="inline-flex items-center gap-1 h-6 px-2 rounded-full bg-status-completed/15 text-status-completed text-[12px] font-semibold shrink-0"><FiZap className="w-3 h-3" aria-hidden="true" />Automatic sync</span>
+        : <span className="inline-flex items-center gap-1 h-6 px-2 rounded-full bg-marquee/15 text-accent text-[12px] font-semibold shrink-0"><FiPlay className="w-3 h-3" aria-hidden="true" />Manual sync</span>
+    const text = autoStarts
+        ? (short ? 'Everyone starts by themselves.' : "Everyone's player jumps to the same spot and starts playing by itself after a short countdown. Nobody has to do anything.")
+        : canTrack
+            ? (short ? `Everyone presses play at zero. ${AUTO_SYNC_LIST} sync automatically.` : `${sourceLabel} can't be started from here: everyone's player jumps to the same spot, then each person presses play when the countdown ends. Switch to ${AUTO_SYNC_LIST} for automatic sync.`)
+            : (short ? `Restarts from 0:00; everyone presses play. ${AUTO_SYNC_LIST} sync automatically.` : `${sourceLabel} can't jump to a time or start by itself, so syncing restarts everyone from the beginning and each person presses play at zero. Switch to ${AUTO_SYNC_LIST} for automatic sync.`)
     return (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-ink-800 p-3">
-            <Button size="sm" variant="primary" icon={FiRefreshCw} disabled={!(liveTime > 0)} onClick={() => party.syncTo(liveTime)}>
-                Sync everyone to me{liveTime > 0 ? ` · ${clock(liveTime)}` : ''}
-            </Button>
-            <Button size="sm" onClick={() => party.syncTo(0)}>Start together from 0:00</Button>
-            <p className="flex-1 min-w-[220px] text-[12px] text-bone-dim">
-                {canTrack
-                    ? "Everyone's player jumps to the same spot, then a countdown says when to press play."
-                    : "This server doesn't report its position, so syncing can only restart everyone together. Pick a server marked with a pulse to sync mid-way."}
-            </p>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+            {badge}
+            <p className="flex-1 min-w-[180px] text-[12px] text-bone-dim">{text}</p>
+        </div>
+    )
+}
+
+export function SyncBar({ party, liveTime, canTrack, autoStarts, sourceLabel, compact = false }) {
+    // While you're playing, the countdown is aimed at where you'll be when it
+    // ends, so your own player carries on without a jump.
+    const ahead = liveTime > 0 && Date.now() - party.local.current.advancedAt < 2500 ? CUE_LEAD_S : 0
+    const buttons = <>
+        <Button size="sm" variant="primary" icon={FiRefreshCw} disabled={!(liveTime > 0)} onClick={() => party.syncTo(liveTime + ahead)}>
+            Sync everyone to me{liveTime > 0 && !compact ? ` · ${clock(liveTime)}` : ''}
+        </Button>
+        <Button size="sm" onClick={() => party.syncTo(0)}>{compact ? 'Restart together' : 'Start together from 0:00'}</Button>
+    </>
+    const mode = <SyncMode autoStarts={autoStarts} canTrack={canTrack} sourceLabel={sourceLabel} short={compact} />
+    if (compact) return <div className="flex flex-col gap-2"><div className="flex flex-wrap gap-2">{buttons}</div>{mode}</div>
+    return (
+        <div className="flex flex-col gap-2.5 rounded-2xl bg-ink-800 p-3">
+            <div className="flex flex-wrap items-center gap-2">{buttons}</div>
+            {mode}
         </div>
     )
 }

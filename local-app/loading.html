@@ -30,20 +30,36 @@
   <p id="step" role="status">Starting up…</p>
 </main>
 <script>
-  // Waits for the local site, then switches to it. The launcher starts the API
-  // and the site behind this screen; the first run builds everything.
-  const target = new URLSearchParams(location.search).get('to') || 'http://localhost:4173'
+  // Waits for the local site and the API, then switches to the site. The
+  // launcher starts both behind this screen; the first run builds everything.
+  // The site is often up a few seconds before the API (which first connects to
+  // the database), and switching early made the library fail to load.
+  const params = new URLSearchParams(location.search)
+  const target = params.get('to') || 'http://localhost:4173'
+  const api = params.get('api')
   const steps = ['Starting up…', 'Connecting to your database…', 'Starting the library…', 'Almost there…', 'First launch builds the app, this takes a minute…']
   const started = Date.now()
+  let siteUpAt = null
   const step = document.getElementById('step')
-  const tick = () => {
+
+  // An image ping works from this local file where fetch may be blocked.
+  const siteUp = () => new Promise(resolve => {
+    const probe = new Image()
+    probe.onload = () => resolve(true)
+    probe.onerror = () => resolve(false)
+    probe.src = target + '/favicon.svg?' + Date.now()
+  })
+  // An opaque request: it resolves once anything answers and fails while the
+  // port is closed. If it's blocked outright, the 45 s cap below still moves on.
+  const apiUp = () => !api ? Promise.resolve(true)
+    : fetch(api + '/?' + Date.now(), { mode: 'no-cors', cache: 'no-store' }).then(() => true, () => false)
+
+  const tick = async () => {
     const elapsed = (Date.now() - started) / 1000
     step.textContent = steps[Math.min(steps.length - 1, Math.floor(elapsed / 6))]
-    // An image ping works from this local file where fetch may be blocked.
-    const probe = new Image()
-    probe.onload = () => location.replace(target)
-    probe.onerror = () => setTimeout(tick, 1000)
-    probe.src = target + "/favicon.svg?" + Date.now()
+    if (!siteUpAt && await siteUp()) siteUpAt = Date.now()
+    if (siteUpAt && (await apiUp() || Date.now() - siteUpAt > 45000)) { location.replace(target); return }
+    setTimeout(tick, 1000)
   }
   tick()
 </script>

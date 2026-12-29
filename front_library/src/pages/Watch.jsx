@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { FiArrowLeft, FiCheck, FiChevronLeft, FiChevronRight, FiPlus, FiRotateCcw, FiShield, FiActivity, FiUsers, FiUserPlus, FiFastForward } from 'react-icons/fi'
+import { FiArrowLeft, FiCheck, FiChevronLeft, FiChevronRight, FiPlus, FiRotateCcw, FiShield, FiActivity, FiUsers, FiUserPlus, FiFastForward, FiMaximize, FiX, FiChevronsLeft, FiChevronsRight, FiZap } from 'react-icons/fi'
 import { getOwnedTitle } from '../lib/api'
 import { createParty } from '../lib/social'
 import { getDetails, getSeason, img, toLibraryPayload } from '../lib/tmdb'
 import { clock, formatEpisode, nextEpisode, parseEpisode, releaseDate, resumePoint, runtime, shortDate, timeLeft } from '../lib/format'
 import { useLibrary } from '../lib/library'
 import { notify, notifyError } from '../lib/notify'
-import { SOURCES, getPreferredSource, getShield, readPlayerMessage, setPreferredSource, setShield, sourceUrl } from '../lib/sources'
-import Button from '../components/ui/Button'
+import { SOURCES, AUTO_SYNC_LIST, autoSyncs, getPreferredSource, getShield, readPlayerMessage, setPreferredSource, setShield, sourceUrl } from '../lib/sources'
+import Button, { IconButton } from '../components/ui/Button'
 import Heading from '../components/ui/Heading'
 import Select from '../components/ui/Select'
 import ChoiceGroup from '../components/ui/ChoiceGroup'
+import Pressable from '../components/ui/Pressable'
+import Switch from '../components/ui/Switch'
 import EmptyState from '../components/EmptyState'
-import PartyPanel, { SyncBar } from '../components/party/PartyPanel'
-import CallStrip from '../components/party/CallStrip'
+import PartyPanel, { CallControls, Chat, SyncBar } from '../components/party/PartyPanel'
+import CallStrip, { CallAudio } from '../components/party/CallStrip'
 import Countdown from '../components/party/Countdown'
 import InviteDialog from '../components/party/InviteDialog'
 
@@ -23,6 +25,16 @@ import InviteDialog from '../components/party/InviteDialog'
 const SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-presentation'
 const SAVE_EVERY = 15 // seconds of playback between saves
 const FINISHED = 0.95 // share of the runtime that counts as watched (credits)
+
+// Auto-starting a sync: each player reloads at the shared spot with autoplay on.
+// Loading takes a few seconds, so it opens that much further in; how long is
+// learnt per browser from how far off the last sync landed.
+const SYNC_TOLERANCE = 2.5 // seconds off the shared spot that still count as in sync
+const SYNC_WINDOW = 45000  // ms after a sync during which a late player is corrected
+const MAX_CORRECTIONS = 2
+const readLoadLead = () => { try { const v = Number(localStorage.getItem('watch.loadLead')); return Number.isFinite(v) && v > 0 ? v : 3 } catch { return 3 } }
+const writeLoadLead = (v) => { try { localStorage.setItem('watch.loadLead', v.toFixed(1)) } catch { /* private mode */ } }
+const readSide = () => { try { return localStorage.getItem('party.side') !== '0' } catch { return true } }
 
 const today = () => new Date().toISOString().slice(0, 10)
 const isAfter = (a, b) => a.season > b.season || (a.season === b.season && a.episode > b.episode)
@@ -82,8 +94,7 @@ function EpisodeList({ tmdbId, seasons, current, watchedUpTo, playback, onPick }
                     const partial = sameEp(ep, saved) && playback.duration > 0 ? playback.position / playback.duration : 0
                     return (
                         <li key={e.id}>
-                            <button
-                                type="button"
+                            <Pressable
                                 data-current={isCurrent}
                                 disabled={unaired && !isCurrent}
                                 onClick={() => onPick(ep)}
@@ -108,7 +119,7 @@ function EpisodeList({ tmdbId, seasons, current, watchedUpTo, playback, onPick }
                                             : [e.runtime ? runtime(e.runtime) : null, watched ? 'Watched' : partial > 0 ? timeLeft(playback.position, playback.duration) : shortDate(e.air_date)].filter(Boolean).join(' · ')}
                                     </span>
                                 </span>
-                            </button>
+                            </Pressable>
                         </li>
                     )
                 })}
@@ -123,8 +134,7 @@ function StepButton({ dir, target, names, onClick }) {
     const Icon = dir === 'prev' ? FiChevronLeft : FiChevronRight
     const name = target && names[`${target.season}:${target.episode}`]
     return (
-        <button
-            type="button"
+        <Pressable
             disabled={!target}
             onClick={onClick}
             className={'group flex items-center gap-3 min-w-0 flex-1 rounded-xl bg-veil/[0.06] hover:bg-veil/[0.1] px-3 py-2.5 transition-colors disabled:opacity-40 disabled:pointer-events-none ' + (dir === 'next' ? 'flex-row-reverse text-right' : 'text-left')}
@@ -134,7 +144,7 @@ function StepButton({ dir, target, names, onClick }) {
                 <span className="block text-[12px] text-bone-dim">{dir === 'prev' ? 'Previous' : 'Next'}{target ? ` · ${formatEpisode(target)}` : ''}</span>
                 <span className="block text-[14px] font-medium text-bone truncate">{target ? name || `Episode ${target.episode}` : dir === 'prev' ? 'Start of the series' : 'Last episode'}</span>
             </span>
-        </button>
+        </Pressable>
     )
 }
 
@@ -160,6 +170,11 @@ export default function Watch({ party, inviteOnOpen = false }) {
     const [starting, setStarting] = useState(false)
     const [inviteOpen, setInviteOpen] = useState(inviteOnOpen)
     const [panel, setPanel] = useState('party')
+    const [autoplay, setAutoplay] = useState(false) // open the next player load already playing
+    const [theater, setTheater] = useState(false) // fullscreen: player left, call and chat right
+    const [side, setSide] = useState(readSide)
+    const [stalled, setStalled] = useState(false) // a sync's autoplay didn't start this player
+    const stageRef = useRef(null)
 
     const valid = type === 'MOVIE' || type === 'TV_SERIE'
     const isSeries = type === 'TV_SERIE'
@@ -228,6 +243,7 @@ export default function Watch({ party, inviteOnOpen = false }) {
         setStart(resumePoint(doc, at)?.position || 0)
         setLive(null)
         setFinished(false)
+        setAutoplay(false)
     }, [at, doc === undefined]) // eslint-disable-line react-hooks/exhaustive-deps
 
     const partyRef = useRef(party); partyRef.current = party
@@ -236,18 +252,71 @@ export default function Watch({ party, inviteOnOpen = false }) {
     const lastSaved = useRef(0)
     const liveRef = useRef(null)
 
-    // Someone synced the party: reload the player at that spot. A countdown
-    // that ended a while ago (already over when you joined) is ignored.
+    // Someone synced the party. Players that take an autoplay parameter reload
+    // at the shared spot the moment the countdown ends and start by themselves;
+    // one already playing within a couple of seconds of it is left alone. Other
+    // players reload at the spot now, and everyone presses play at zero.
     const cue = party?.cue
+    const autoStarts = autoSyncs(source)
     const [cueKey, setCueKey] = useState('')
-    useEffect(() => {
-        if (!cue || cue.deadline - Date.now() < -3000) return
-        setStart(cue.position)
+    const sync = useRef(null) // { position, deadline, corrections, loadedAt, checked }
+    const sharedSpot = () => sync.current.position + Math.max(0, Date.now() - sync.current.deadline) / 1000
+
+    const reloadAt = useCallback((seconds, play) => {
+        setStart(Math.max(0, seconds))
+        setAutoplay(play)
         setLive(null)
         liveRef.current = null
         lastSaved.current = 0
-        setCueKey(cue.id)
+        setCueKey(k => k + '+')
+        if (sync.current) { sync.current.loadedAt = Date.now(); sync.current.checked = false }
+    }, [])
+
+    useEffect(() => {
+        setStalled(false)
+        if (!cue || cue.deadline - Date.now() < -3000) return
+        if (!autoStarts) {
+            sync.current = null
+            reloadAt(cue.position, false)
+            return
+        }
+        sync.current = { position: cue.position, deadline: cue.deadline, corrections: 0, loadedAt: 0, checked: true }
+        const go = () => {
+            const l = liveRef.current
+            const playing = l && Number.isFinite(l.time) && Date.now() - (partyRef.current?.local.current.advancedAt || 0) < 2500
+            const now = playing ? l.time + (Date.now() - l.at) / 1000 : -1
+            if (playing && Math.abs(now - sharedSpot()) <= SYNC_TOLERANCE) return
+            reloadAt(sharedSpot() + (cue.position > 0 ? readLoadLead() : 0), true)
+        }
+        const t = setTimeout(go, Math.max(0, cue.deadline - Date.now()))
+        return () => clearTimeout(t)
     }, [cue?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+    // After a sync reload: once the player is running, see how far off it
+    // landed, learn the load time from it, and reload once more if it's late.
+    const checkSync = useCallback((time, prevTime) => {
+        const s = sync.current
+        if (!s || s.checked || !s.loadedAt || Date.now() - s.deadline > SYNC_WINDOW) return
+        if (!(Number.isFinite(prevTime) && time > prevTime + 0.1 && time - prevTime < 3)) return
+        s.checked = true
+        setStalled(false)
+        const off = sharedSpot() - time // positive: this player is behind
+        if (s.position > 0) writeLoadLead(Math.min(15, Math.max(0.5, readLoadLead() + off)))
+        if (Math.abs(off) > SYNC_TOLERANCE && s.corrections < MAX_CORRECTIONS) {
+            s.corrections += 1
+            reloadAt(sharedSpot() + readLoadLead(), true)
+        }
+    }, [reloadAt]) // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Autoplay can be refused (a browser that wants a click first): say so.
+    useEffect(() => {
+        if (!autoStarts || !cue) return
+        const t = setInterval(() => {
+            const s = sync.current
+            if (s && !s.checked && s.loadedAt && Date.now() - s.loadedAt > 12000 && Date.now() - s.deadline < SYNC_WINDOW) setStalled(true)
+        }, 1000)
+        return () => clearInterval(t)
+    }, [autoStarts, cue?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
     const save = useCallback(async (time, duration) => {
         const d = docRef.current
@@ -284,7 +353,8 @@ export default function Watch({ party, inviteOnOpen = false }) {
             const prevLive = liveRef.current || {}
             const time = Number.isFinite(m.time) && m.time >= 0 ? m.time : prevLive.time
             const duration = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : prevLive.duration
-            liveRef.current = { time, duration }
+            if (Number.isFinite(time)) checkSync(time, prevLive.time)
+            liveRef.current = { time, duration, at: Date.now() }
             setLive(liveRef.current)
             partyRef.current?.report({ time, duration, at })
             if (!(duration > 0) || !Number.isFinite(time)) return
@@ -293,7 +363,7 @@ export default function Watch({ party, inviteOnOpen = false }) {
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
-    }, [save, finish, at])
+    }, [save, finish, at, checkSync])
 
     // Tell the party which episode this player is on, even before it plays.
     useEffect(() => { party?.report({ at, time: 0, duration: 0 }) }, [at]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -369,13 +439,27 @@ export default function Watch({ party, inviteOnOpen = false }) {
             .sort((a, b) => b.time - a.time)[0]
         return ahead && Math.abs(ahead.time - (live?.time || 0)) > 15 ? ahead : null
     })()
-    const catchUp = () => {
-        setStart(catchUpTo.time + 4)
-        setCueKey(k => k + '+')
-        setLive(null)
-        liveRef.current = null
-        lastSaved.current = 0
+    const catchUp = () => reloadAt(catchUpTo.time + (autoStarts ? readLoadLead() : 4), autoStarts)
+
+    // Fullscreen holds the player and the side panel together. Browsers without
+    // element fullscreen (iPhone Safari) get the same layout filling the window.
+    const openTheater = () => {
+        setTheater(true)
+        stageRef.current?.requestFullscreen?.().catch(() => {})
     }
+    const closeTheater = () => {
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+        setTheater(false)
+    }
+    const toggleSide = () => setSide(on => { try { localStorage.setItem('party.side', on ? '0' : '1') } catch { /* private mode */ } return !on })
+    useEffect(() => {
+        if (!theater) return
+        const onChange = () => { if (!document.fullscreenElement) setTheater(false) }
+        const onKey = (e) => { if (e.key === 'Escape' && !document.fullscreenElement) setTheater(false) }
+        document.addEventListener('fullscreenchange', onChange)
+        window.addEventListener('keydown', onKey)
+        return () => { document.removeEventListener('fullscreenchange', onChange); window.removeEventListener('keydown', onKey) }
+    }, [theater])
 
     const markMovieWatched = async () => {
         const show = await savePlayback(doc, { status: 'COMPLETED', playback: null, pauseAt: '' })
@@ -387,7 +471,7 @@ export default function Watch({ party, inviteOnOpen = false }) {
 
     const title = details ? details.title || details.name : ''
     const ready = details && doc !== undefined && start !== null
-    const src = ready ? sourceUrl(source, type, id, current?.season, current?.episode, source.resumes ? start : 0) : null
+    const src = ready ? sourceUrl(source, type, id, current?.season, current?.episode, source.resumes ? start : 0, autoplay) : null
     const resumedFrom = start > 0 && source.resumes ? start : 0
     const savedHere = resumePoint(doc, at)
     const epName = current && names[`${current.season}:${current.episode}`]
@@ -406,6 +490,7 @@ export default function Watch({ party, inviteOnOpen = false }) {
                 </div>
                 {party
                     ? <>
+                        <Button size="sm" variant="ghost" icon={FiMaximize} className="shrink-0" onClick={openTheater}><span className="hidden sm:inline">Fullscreen</span></Button>
                         <span className="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-marquee/15 text-accent text-[13px] font-semibold shrink-0"><FiUsers className="w-3.5 h-3.5" aria-hidden="true" />Watch party</span>
                         <Button size="sm" icon={FiUserPlus} className="shrink-0" onClick={() => setInviteOpen(true)}>Invite</Button>
                     </>
@@ -414,7 +499,8 @@ export default function Watch({ party, inviteOnOpen = false }) {
 
             <div className={isSeries || party ? 'grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px] lg:items-stretch' : 'max-w-[1200px]'}>
                 <div className="flex flex-col gap-3 min-w-0">
-                    <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-black shadow-2xl">
+                    <div ref={stageRef} className={theater ? 'fixed inset-0 z-[100] flex bg-black' : 'relative'}>
+                    <div className={theater ? 'relative flex-1 min-w-0 h-full bg-black' : 'relative aspect-video w-full overflow-hidden rounded-2xl bg-black shadow-2xl'}>
                         {src
                             ? <iframe
                                 key={src + shield + cueKey}
@@ -427,17 +513,43 @@ export default function Watch({ party, inviteOnOpen = false }) {
                                 sandbox={shield ? SANDBOX : undefined}
                             />
                             : <div className="skeleton absolute inset-0" />}
-                        {party && <Countdown cue={cue} resumes={source.resumes} />}
+                        {party && <Countdown cue={cue} resumes={source.resumes} autoStarts={autoStarts} />}
+                        {party && stalled && (
+                            <div className="pointer-events-none absolute inset-x-0 bottom-16 flex justify-center p-4 z-10" role="status">
+                                <p className="rounded-xl bg-scrim/85 backdrop-blur px-4 py-2.5 text-[14px] text-on-scrim shadow-2xl">Your browser didn't let the player start by itself. Press play and it catches up.</p>
+                            </div>
+                        )}
+                        {theater && !side && (
+                            <div className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-2">
+                                <IconButton variant="soft" icon={FiChevronsLeft} label="Show call and chat" onClick={toggleSide} className="!bg-scrim/70 !text-on-scrim backdrop-blur" />
+                                <IconButton variant="soft" icon={FiX} label="Exit fullscreen" onClick={closeTheater} className="!bg-scrim/70 !text-on-scrim backdrop-blur" />
+                            </div>
+                        )}
+                    </div>
+                    {theater && side && (
+                        <aside className="flex flex-col gap-3 w-[340px] xl:w-[380px] max-w-[45vw] h-full min-h-0 p-3 bg-ink-800 border-l border-veil/[0.06]" aria-label="Call and chat">
+                            <div className="flex items-center gap-1">
+                                <p className="flex-1 min-w-0 text-sm font-medium text-bone truncate">{title}{current ? ` · ${formatEpisode(current)}` : ''}</p>
+                                <IconButton icon={FiChevronsRight} label="Hide call and chat" onClick={toggleSide} />
+                                <IconButton icon={FiX} label="Exit fullscreen" onClick={closeTheater} />
+                            </div>
+                            <SyncBar party={party} liveTime={source.tracks ? live?.time : 0} canTrack={source.tracks && source.resumes} autoStarts={autoStarts} sourceLabel={source.label} compact />
+                            <div className="max-h-[40%] overflow-y-auto no-scrollbar shrink-0 empty:hidden"><CallStrip party={party} grid /></div>
+                            <CallControls party={party} />
+                            <Chat party={party} />
+                        </aside>
+                    )}
                     </div>
 
-                    {party && <CallStrip party={party} />}
+                    {party && <CallAudio party={party} />}
+                    {party && !theater && <CallStrip party={party} />}
                     {party && catchUpTo && (
                         <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-ink-800 p-3">
                             <p className="flex-1 min-w-[200px] text-[14px] text-bone">{catchUpTo.name} is at <span className="tnum">{clock(catchUpTo.time)}</span>.</p>
                             <Button size="sm" variant="primary" icon={FiFastForward} onClick={catchUp}>Catch up</Button>
                         </div>
                     )}
-                    {party && <SyncBar party={party} liveTime={source.tracks ? live?.time : 0} canTrack={source.tracks && source.resumes} />}
+                    {party && <SyncBar party={party} liveTime={source.tracks ? live?.time : 0} canTrack={source.tracks && source.resumes} autoStarts={autoStarts} sourceLabel={source.label} />}
 
                     {/* What's happening with your spot */}
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 min-h-[28px] text-[13px] text-bone-muted">
@@ -481,40 +593,35 @@ export default function Watch({ party, inviteOnOpen = false }) {
                     <div className="rounded-2xl bg-ink-800 p-4 flex flex-col gap-3">
                         <div className="flex items-baseline justify-between gap-3">
                             <p className="text-sm font-medium text-bone">Server</p>
-                            <p className="text-[12px] text-bone-dim">If one doesn't play, try the next. <FiActivity className="inline w-3 h-3 -mt-0.5" aria-hidden="true" /> saves your spot</p>
+                            <p className="text-[12px] text-bone-dim">
+                                If one doesn't play, try the next. <FiActivity className="inline w-3 h-3 -mt-0.5" aria-hidden="true" /> saves your spot
+                                {party && <> · <FiZap className="inline w-3 h-3 -mt-0.5" aria-hidden="true" /> syncs automatically</>}
+                            </p>
                         </div>
-                        <div role="radiogroup" aria-label="Server" className="flex flex-wrap gap-2">
-                            {SOURCES.map(s => {
-                                const on = s.id === source.id
-                                return (
-                                    <button
-                                        key={s.id}
-                                        type="button"
-                                        role="radio"
-                                        aria-checked={on}
-                                        onClick={() => pickSource(s.id)}
-                                        className={'inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-sm font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.97] ' + (on ? 'bg-bone text-ink' : 'bg-veil/[0.06] text-bone-muted hover:text-bone hover:bg-veil/[0.1]')}
-                                    >
-                                        {s.label}
-                                        {s.tracks && <FiActivity className={'w-3.5 h-3.5 ' + (on ? 'text-ink/70' : 'text-status-watching')} aria-label="saves your spot" />}
-                                    </button>
-                                )
-                            })}
-                        </div>
+                        <ChoiceGroup
+                            label="Server"
+                            variant="chips"
+                            size="sm"
+                            value={source.id}
+                            onChange={pickSource}
+                            options={SOURCES.map(s => ({
+                                value: s.id,
+                                label: s.label,
+                                after: (on) => <>
+                                    {s.tracks && <FiActivity className={'w-3.5 h-3.5 ' + (on ? 'text-ink/70' : 'text-status-watching')} aria-label="saves your spot" />}
+                                    {party && autoSyncs(s) && <FiZap className={'w-3.5 h-3.5 ' + (on ? 'text-ink/70' : 'text-accent')} aria-label="syncs automatically" />}
+                                </>,
+                            }))}
+                        />
+                        {party && (
+                            <p className="text-[12px] text-bone-dim">
+                                {autoStarts
+                                    ? <>In a party, {source.label} syncs automatically: when someone syncs, everyone's player jumps to the same spot and starts by itself.</>
+                                    : <>{source.label} has to be synced by hand: after a sync, everyone presses play when the countdown ends{source.resumes ? '' : ', and it can only restart from the beginning'}. Only {AUTO_SYNC_LIST} sync automatically.</>}
+                            </p>
+                        )}
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-3 border-t border-veil/[0.06]">
-                            <button
-                                type="button"
-                                role="switch"
-                                aria-checked={shield}
-                                onClick={toggleShield}
-                                className="inline-flex items-center gap-2 text-sm font-medium text-bone"
-                            >
-                                <span className={'relative w-9 h-5 rounded-full transition-colors ' + (shield ? 'bg-marquee' : 'bg-veil/20')}>
-                                    <span className={'absolute top-0.5 w-4 h-4 rounded-full bg-bone shadow transition-[left] ' + (shield ? 'left-[18px]' : 'left-0.5')} />
-                                </span>
-                                <FiShield className="w-4 h-4" aria-hidden="true" />
-                                Block pop-ups
-                            </button>
+                            <Switch checked={shield} onChange={toggleShield} icon={FiShield}>Block pop-ups</Switch>
                             <span className="text-[12px] text-bone-dim">Stops the player from opening ad tabs or redirecting this page. Turn it off only if a server stays black.</span>
                         </div>
                     </div>

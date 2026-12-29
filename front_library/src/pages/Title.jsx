@@ -16,6 +16,7 @@ import Row, { rowItem } from '../components/Row'
 import { DiscoverTile, Rating, WatchProgress } from '../components/Tile'
 import EmptyState from '../components/EmptyState'
 import Button from '../components/ui/Button'
+import Pressable from '../components/ui/Pressable'
 import Heading from '../components/ui/Heading'
 import Chip from '../components/ui/Chip'
 import ChoiceGroup from '../components/ui/ChoiceGroup'
@@ -125,8 +126,7 @@ function Seasons({ tmdbId, seasons, pauseAt }) {
                     const panelId = `season-${n}-episodes`
                     return (
                         <li key={s.id} className={'rounded-xl overflow-hidden ' + (watchedUpTo?.season === n ? 'bg-veil/[0.07]' : 'bg-ink-800')}>
-                            <button
-                                type="button"
+                            <Pressable
                                 onClick={() => toggle(n)}
                                 aria-expanded={isOpen}
                                 aria-controls={panelId}
@@ -145,7 +145,7 @@ function Seasons({ tmdbId, seasons, pauseAt }) {
                                     </span>
                                 )}
                                 <FiChevronDown className={'w-5 h-5 text-bone-muted shrink-0 transition-transform duration-200 motion-reduce:transition-none ' + (isOpen ? 'rotate-180' : '')} aria-hidden="true" />
-                            </button>
+                            </Pressable>
                             <div
                                 id={panelId}
                                 inert={isOpen ? undefined : ''}

@@ -19,6 +19,9 @@ const ROWS = [
     { status: 'COMPLETED', limit: 24 },
 ]
 
+// Waits between retries of a failed library load: about 30 s in all.
+const RETRY_DELAYS = [1000, 2000, 3000, 4000, 5000, 7000, 8000]
+
 function Hero({ doc, details, onUpdated }) {
     const { bumpEpisode, setStatus, add } = useLibrary()
     const [loaded, setLoaded] = useState(false)
@@ -101,17 +104,28 @@ export default function Home() {
 
     useEffect(() => { document.title = 'Home · TV Library' }, [])
 
-    // Library rows, refreshed after every change anywhere in the app.
+    // Library rows, refreshed after every change anywhere in the app. A failed
+    // load retries quietly for about half a minute (the API can still be
+    // starting, or waking up on the server) before the error shows; the
+    // skeletons stay up meanwhile, and the error clears if a later try works.
     useEffect(() => {
         let alive = true
-        Promise.all(ROWS.map(r => getShows({ status: r.status, sort: 'updated', limit: r.limit })))
-            .then(results => {
-                if (!alive) return
-                setRows(Object.fromEntries(ROWS.map((r, i) => [r.status, results[i]])))
-                setError(false)
-            })
-            .catch(() => alive && setError(true))
-        return () => { alive = false }
+        let timer
+        const load = (attempt) => {
+            Promise.all(ROWS.map(r => getShows({ status: r.status, sort: 'updated', limit: r.limit })))
+                .then(results => {
+                    if (!alive) return
+                    setRows(Object.fromEntries(ROWS.map((r, i) => [r.status, results[i]])))
+                    setError(false)
+                })
+                .catch(() => {
+                    if (!alive) return
+                    if (attempt >= RETRY_DELAYS.length) { setError(true); return }
+                    timer = setTimeout(() => load(attempt + 1), RETRY_DELAYS[attempt])
+                })
+        }
+        load(0)
+        return () => { alive = false; clearTimeout(timer) }
     }, [version])
 
     useEffect(() => {

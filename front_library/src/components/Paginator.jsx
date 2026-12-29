@@ -1,5 +1,6 @@
 import { FiChevronLeft, FiChevronRight } from 'react-icons/fi'
 import { IconButton } from './ui/Button'
+import Pressable from './ui/Pressable'
 
 const pagesAround = (current, total) => {
     const set = new Set([1, total, current - 1, current, current + 1].filter(p => p >= 1 && p <= total))
@@ -22,15 +23,14 @@ export default function Paginator({ totalPages, currentPage, onChange }) {
                 typeof p === 'string'
                     ? <span key={p} className="w-6 text-center text-bone-dim" aria-hidden="true">…</span>
                     : (
-                        <button
-                            type="button"
+                        <Pressable
                             key={p}
                             onClick={() => onChange(p)}
                             aria-current={p === currentPage ? 'page' : undefined}
                             className={item + (p === currentPage ? ' bg-bone text-ink' : ' text-bone-muted hover:text-bone hover:bg-veil/[0.06]')}
                         >
                             {p}
-                        </button>
+                        </Pressable>
                     )
             )}
             <IconButton icon={FiChevronRight} label="Next page" disabled={currentPage >= totalPages} onClick={() => onChange(currentPage + 1)} />
