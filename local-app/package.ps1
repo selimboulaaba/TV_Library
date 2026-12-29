@@ -8,14 +8,18 @@ $Root = Split-Path $PSScriptRoot -Parent
 $Zip  = Join-Path ([Environment]::GetFolderPath('Desktop')) 'TV Library.zip'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
-$skipDirs = @('node_modules', '.git', '.claude', '.impeccable', '.build', 'dist', 'coverage', '.vercel')
+# mobile_app is the Android app (Flutter builds alone are gigabytes); the
+# desktop app doesn't use it. .env.local holds a Vercel login token, not
+# app settings.
+$skipDirs = @('node_modules', '.git', '.claude', '.impeccable', '.build', 'dist', 'coverage', '.vercel', 'mobile_app')
+$skipFiles = @('.env.local')
 $rootLength = $Root.TrimEnd('\').Length + 1
 
 function Get-Files($dir) {
     foreach ($item in Get-ChildItem -LiteralPath $dir -Force) {
         if ($item.PSIsContainer) {
             if ($skipDirs -notcontains $item.Name) { Get-Files $item.FullName }
-        } else {
+        } elseif ($skipFiles -notcontains $item.Name) {
             $item
         }
     }
