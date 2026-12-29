@@ -1,0 +1,159 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { controlParty, inviteToParty, leaveParty, leavePartyOnExit, sendPartyMessage, sendPartySignal, syncParty } from './social'
+import { getUserId } from './auth'
+import { notifyError } from './notify'
+import { PartyCall } from './call'
+
+const BEAT_MS = 1000         // heartbeat while the window is visible or in a call
+const IDLE_BEAT_MS = 4000    // hidden window, not in a call
+const ADVANCING_MS = 2500    // no new player time for this long = paused
+
+// Everything a watch party page needs: the shared state (title, episode,
+// server, countdown), who's here and where their player is, the chat, and the
+// call. One heartbeat a second keeps it all current; see PartyService.sync.
+export function useParty(partyId) {
+    const myId = getUserId()
+    const [status, setStatus] = useState('loading') // loading | live | gone | forbidden | error
+    const [message, setMessage] = useState('')
+    const [party, setParty] = useState(null)
+    const [members, setMembers] = useState([])
+    const [messages, setMessages] = useState([])
+    const [call, setCall] = useState(null)
+    const [cue, setCue] = useState(null) // { id, position, by, deadline } (deadline in Date.now() ms)
+
+    const local = useRef({ time: 0, duration: 0, at: '', lastTime: -1, advancedAt: 0 })
+    const after = useRef(0)
+    const join = useRef(true)
+    const seenCues = useRef(new Map())
+    const pending = useRef(null) // optimistic party changes, kept until the server agrees
+    const callRef = useRef(null)
+    if (!callRef.current) {
+        callRef.current = new PartyCall({
+            myId,
+            send: (signal) => sendPartySignal(partyId, signal).catch(() => {}),
+            onChange: () => setCall(callRef.current.snapshot()),
+        })
+    }
+
+    useEffect(() => {
+        let alive = true
+        let timer = null
+        let controller = null
+        let failures = 0
+
+        const beat = async () => {
+            const c = callRef.current
+            const l = local.current
+            const playing = Date.now() - l.advancedAt < ADVANCING_MS
+            controller = new AbortController()
+            try {
+                const res = await syncParty(partyId, {
+                    join: join.current,
+                    after: after.current,
+                    state: { time: l.time, duration: l.duration, at: l.at, playing, callId: c.callId, mic: c.mic, cam: c.cam },
+                }, controller.signal)
+                if (!alive) return
+                failures = 0
+                if (res.rejoin) { join.current = true; return schedule(0) }
+                if (res.gone) { setStatus('gone'); c.stop(); return }
+                if (res.forbidden) { setStatus('forbidden'); setMessage(res.message || ''); c.stop(); return }
+                if (!res.success) return schedule()
+                join.current = false
+
+                const p = res.party
+                const mine = pending.current
+                if (mine && Object.entries(mine).every(([k, v]) => p[k] === v)) pending.current = null
+                setParty(pending.current ? { ...p, ...pending.current } : p)
+
+                // A countdown is timed from when we first hear of it, using the
+                // database's own count of what's left.
+                if (p.cue?.id && p.cueIn != null) {
+                    if (!seenCues.current.has(p.cue.id)) seenCues.current.set(p.cue.id, Date.now() + p.cueIn)
+                    const deadline = seenCues.current.get(p.cue.id)
+                    setCue(cur => (cur?.id === p.cue.id ? cur : { ...p.cue, deadline }))
+                } else setCue(null)
+
+                setMembers(res.members)
+                if (res.messages.length) {
+                    after.current = res.messages[res.messages.length - 1].seq
+                    setMessages(list => {
+                        const known = new Set(list.map(m => m.seq))
+                        return [...list, ...res.messages.filter(m => !known.has(m.seq))].slice(-200)
+                    })
+                }
+                c.update(res.members)
+                for (const s of res.signals) await c.signal(s).catch(() => {})
+                setStatus('live')
+            } catch (err) {
+                if (!alive || err?.code === 'ERR_CANCELED') return
+                failures += 1
+                if (failures >= 5) setStatus(s => (s === 'loading' ? 'error' : s))
+            }
+            schedule()
+        }
+
+        const schedule = (ms) => {
+            if (!alive) return
+            const quiet = document.visibilityState === 'hidden' && !callRef.current.active
+            timer = setTimeout(beat, ms ?? (quiet ? IDLE_BEAT_MS : BEAT_MS) * (failures > 2 ? 3 : 1))
+        }
+
+        beat()
+        const onExit = () => leavePartyOnExit(partyId)
+        window.addEventListener('pagehide', onExit)
+        return () => {
+            alive = false
+            clearTimeout(timer)
+            controller?.abort()
+            window.removeEventListener('pagehide', onExit)
+            callRef.current.stop()
+            leaveParty(partyId).catch(() => {})
+        }
+    }, [partyId])
+
+    // Called by the player page whenever the embedded player reports its time.
+    const report = useCallback(({ time, duration, at }) => {
+        const l = local.current
+        if (Number.isFinite(time)) {
+            // Only a running player moves forward; a new episode resetting to 0 doesn't count.
+            if (duration > 0 && time > 0 && Math.abs(time - l.lastTime) > 0.2) l.advancedAt = Date.now()
+            l.lastTime = time
+            l.time = time
+        }
+        if (duration > 0) l.duration = duration
+        if (at !== undefined && at !== l.at) { l.at = at; l.advancedAt = 0 }
+    }, [])
+
+    const change = useCallback(async (changes, label) => {
+        const { sourceLabel, ...shared } = changes
+        pending.current = { ...(pending.current || {}), ...shared }
+        setParty(p => (p ? { ...p, ...shared } : p))
+        const res = await controlParty(partyId, { ...shared, sourceLabel }).catch(() => null)
+        if (!res?.success) { pending.current = null; notifyError(res?.message || `Couldn't ${label}. Try again.`) }
+    }, [partyId])
+
+    const actions = useMemo(() => ({
+        setEpisode: (ep) => change({ season: ep.season, episode: ep.episode }, 'change the episode'),
+        setSource: (id, label) => change({ source: id, sourceLabel: label }, 'change the server'),
+        syncTo: async (position) => {
+            const res = await controlParty(partyId, { cue: { position } }).catch(() => null)
+            if (!res?.success) notifyError("Couldn't sync everyone. Try again.")
+        },
+        say: async (text) => {
+            const res = await sendPartyMessage(partyId, text).catch(() => null)
+            if (!res?.success) { notifyError("Your message didn't send."); return false }
+            return true
+        },
+        invite: async (ids) => {
+            const res = await inviteToParty(partyId, ids).catch(() => null)
+            if (!res?.success) { notifyError(res?.message || "Invites didn't send."); return false }
+            return true
+        },
+        joinCall: (video) => callRef.current.start({ video }),
+        leaveCall: () => callRef.current.stop(),
+        setMic: (on) => callRef.current.setMic(on),
+        setCam: (on) => callRef.current.setCam(on),
+    }), [change, partyId])
+
+    return { status, message, party, members, messages, cue, call: call || callRef.current.snapshot(), myId, report, local, ...actions }
+}

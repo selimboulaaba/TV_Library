@@ -76,6 +76,11 @@ export class TvsController {
     return this.tvsService.setAvatar(id, body.seed);
   }
 
+  @Patch('user/:id/account')
+  updateAccount(@Param('id') id: string, @Body() body: { currentPassword: string; username?: string; newPassword?: string }) {
+    return this.tvsService.updateAccount(id, body);
+  }
+
   @Post('/register')
   createUser(@Body() createUserDto: CreateUserDto) {
     return this.tvsService.createUser(createUserDto);

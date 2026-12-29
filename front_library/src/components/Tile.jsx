@@ -177,3 +177,25 @@ export function DiscoverTile({ item, type, owned, onAdd, className = '' }) {
         </div>
     )
 }
+
+// A title in a friend's library: their status and where they are, no actions.
+// `mine` is your own status for the same title, when you have it too.
+export function FriendTile({ doc, mine, className = '', eager }) {
+    return (
+        <div className={'tile group relative min-w-0 ' + className}>
+            <Link to={`/${doc.type}/${doc.tmdbId}`} className={frame} aria-label={`${doc.title}, ${STATUS[doc.status]?.label}`}>
+                <Artwork path={doc.poster} title={doc.title} eager={eager} />
+                <span className="absolute left-2 top-2 grid place-items-center w-7 h-7 rounded-full bg-scrim/70 backdrop-blur text-on-scrim" title={STATUS[doc.status]?.label}>
+                    <StatusMark status={doc.status} size={15} />
+                </span>
+                {mine && (
+                    <span className="absolute right-2 top-2 inline-flex items-center gap-1 h-6 px-2 rounded-full bg-scrim/75 backdrop-blur text-[11px] font-medium text-on-scrim" title={`In your library: ${STATUS[mine.status]?.label}`}>
+                        <FiCheck className="w-3 h-3" aria-hidden="true" />You too
+                    </span>
+                )}
+                <TileInfo rating={doc.rating} genres={doc.genre} detail={doc.type === 'TV_SERIE' && doc.pauseAt ? `At ${displayEpisode(doc.pauseAt)} · ${STATUS[doc.status]?.label}` : STATUS[doc.status]?.label} />
+            </Link>
+            <Caption title={doc.title}><span className="truncate">{caption(doc)}</span></Caption>
+        </div>
+    )
+}

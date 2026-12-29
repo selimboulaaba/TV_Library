@@ -14,6 +14,7 @@ import { User } from './entities/user.entity';
 import { UpdateTvDto } from './dto/update-tv.dto';
 import { mapLimit, normalizeGenres, tmdb, toEpisodeRef } from './tmdb';
 import { EpisodeRef } from './entities/tv.entity';
+import { ActivityService } from '../social/activity.service';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: string, keylen: number) => Promise<Buffer>;
 
@@ -47,7 +48,11 @@ async function verifyPassword(password: string, stored: string) {
 
 @Injectable()
 export class TvsService {
-  constructor(@InjectModel('Tv') private readonly tvModel: Model<Tv>, @InjectModel('User') private readonly userModel: Model<User>) { }
+  constructor(
+    @InjectModel('Tv') private readonly tvModel: Model<Tv>,
+    @InjectModel('User') private readonly userModel: Model<User>,
+    private readonly activity: ActivityService,
+  ) { }
 
   async create(createTvDto: CreateTvDto) {
     try {
@@ -56,6 +61,7 @@ export class TvsService {
         return { success: false, message: "Already in your library" }
       }
       const createdTv = await new this.tvModel({ ...createTvDto, genre: normalizeGenres(createTvDto.genre) }).save();
+      await this.activity.added(createdTv);
       return { success: true, show: createdTv };
     } catch (error) {
       return { success: false, message: error.message };
@@ -261,8 +267,11 @@ export class TvsService {
           ? { at: String(p.at || '').slice(0, 12), position: Math.round(position), duration: Math.round(duration), updatedAt: new Date() }
           : null;
       }
+      // The previous version tells friends' feeds what actually changed.
+      const before = allowed.status !== undefined || allowed.pauseAt !== undefined ? await this.tvModel.findById(id) : null;
       const show = await this.tvModel.findByIdAndUpdate(id, { ...allowed, ...reset }, { new: true })
       if (show) {
+        if (before) await this.activity.changed(before, show);
         return { success: true, show };
       }
       return { success: false, message: 'Title not found' };
@@ -314,6 +323,7 @@ export class TvsService {
     try {
       const show = await this.tvModel.findByIdAndDelete(id)
       if (show) {
+        await this.activity.removed(show);
         return { success: true, show };
       }
       return { success: false, message: 'Title not found' };
@@ -337,6 +347,43 @@ export class TvsService {
     if (!Types.ObjectId.isValid(id) || !clean) return { success: false, message: 'Invalid avatar' };
     const user = await this.userModel.findByIdAndUpdate(id, { avatarSeed: clean }, { new: true });
     return user ? { success: true, data: this.publicUser(user) } : { success: false, message: 'User not found' };
+  }
+
+  // Change username and/or password. Both need the current password. A
+  // username change keeps the same face: an avatar that followed the old name
+  // is pinned to it.
+  async updateAccount(id: string, body: { currentPassword: string; username?: string; newPassword?: string }) {
+    try {
+      if (!Types.ObjectId.isValid(id)) return { success: false, message: 'User not found' };
+      const user = await this.userModel.findById(id);
+      if (!user) return { success: false, message: 'User not found' };
+      if (!(await verifyPassword(body.currentPassword || '', user.password))) {
+        return { success: false, field: 'currentPassword', message: 'Your current password is wrong' };
+      }
+
+      const username = body.username === undefined ? user.username : String(body.username).trim();
+      if (username !== user.username) {
+        if (username.length < 3) return { success: false, field: 'username', message: 'Username needs at least 3 characters' };
+        if (await this.userModel.exists({ username, _id: { $ne: user._id } })) {
+          return { success: false, field: 'username', message: 'That username is taken' };
+        }
+        if (!user.avatarSeed) user.avatarSeed = user.username;
+        user.username = username;
+      }
+
+      if (body.newPassword) {
+        if (body.newPassword.length < 6) return { success: false, field: 'newPassword', message: 'Password needs at least 6 characters' };
+        user.password = await hashPassword(body.newPassword);
+      } else if (!user.password.startsWith('scrypt$')) {
+        // Old plain-text password, verified above: store it hashed now.
+        user.password = await hashPassword(body.currentPassword);
+      }
+
+      await user.save();
+      return { success: true, data: this.publicUser(user) };
+    } catch (error) {
+      return { success: false, message: error.message };
+    }
   }
 
   async createUser(createUserDto: CreateUserDto) {

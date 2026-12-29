@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { FiPlay, FiFilm, FiPlus, FiCheck, FiTrash2, FiArrowLeft, FiPlayCircle, FiCalendar, FiChevronDown } from 'react-icons/fi'
+import { FiPlay, FiFilm, FiPlus, FiCheck, FiTrash2, FiArrowLeft, FiPlayCircle, FiCalendar, FiChevronDown, FiUsers } from 'react-icons/fi'
 import { getOwnedMap, getOwnedTitle, refreshTitleMeta } from '../lib/api'
 import { certification, getDetails, getGenreMap, getSeason, img, libraryType, pickTrailer, toLibraryPayload } from '../lib/tmdb'
-import { STATUSES, StatusMark, TYPE } from '../lib/status'
+import { STATUS, STATUSES, StatusMark, TYPE } from '../lib/status'
 import { displayEpisode, longDate, parseEpisode, playLabel, playbackInfo, releaseDate, runtime, shortDate, timeLeft } from '../lib/format'
 import { useLibrary } from '../lib/library'
 import { notify } from '../lib/notify'
+import { getTitleFriends } from '../lib/social'
+import Avatar from '../components/ui/Avatar'
 import Artwork from '../components/Artwork'
 import ProgressEditor from '../components/ProgressEditor'
 import TrailerDialog from '../components/TrailerDialog'
@@ -185,6 +187,40 @@ function Cast({ credits }) {
     )
 }
 
+// Friends who have this title, and where they are in it.
+function FriendsWithTitle({ type, tmdbId, isSeries }) {
+    const [rows, setRows] = useState(null)
+    useEffect(() => {
+        let alive = true
+        getTitleFriends(type, tmdbId).then(r => alive && setRows(r)).catch(() => alive && setRows([]))
+        return () => { alive = false }
+    }, [type, tmdbId])
+    if (!rows?.length) return null
+    return (
+        <section className="mt-6" aria-labelledby="friends-title-heading">
+            <h2 id="friends-title-heading" className="text-sm text-bone-dim mb-2">Friends with this</h2>
+            <ul className="flex flex-wrap gap-2">
+                {rows.map(r => (
+                    <li key={r.user._id}>
+                        <Link to={`/friends/${r.user._id}`} className="flex items-center gap-2.5 h-11 pl-1.5 pr-3.5 rounded-full bg-veil/[0.06] hover:bg-veil/[0.1] transition-colors">
+                            <Avatar seed={r.user.avatarSeed} size="sm" />
+                            <span className="text-sm">
+                                <span className="font-medium text-bone">{r.user.username}</span>
+                                <span className="ml-1.5 inline-flex items-center gap-1 text-bone-muted">
+                                    <StatusMark status={r.status} size={13} />
+                                    {isSeries && r.pauseAt && (r.status === 'WATCHING' || r.status === 'WAITING')
+                                        ? <span className="tnum">{displayEpisode(r.pauseAt)}</span>
+                                        : STATUS[r.status]?.label}
+                                </span>
+                            </span>
+                        </Link>
+                    </li>
+                ))}
+            </ul>
+        </section>
+    )
+}
+
 export default function Title() {
     const { id, type } = useParams()
     const navigate = useNavigate()
@@ -321,6 +357,7 @@ export default function Title() {
                             <Artwork path={details.poster_path} title={title} size="w500" eager />
                         </div>
                         <Button block variant="primary" icon={FiPlay} className="mt-3" to={watchLink}>{watchLabel}</Button>
+                        <Button block icon={FiUsers} className="mt-2" to={`${watchLink}?together=1`}>Watch together</Button>
                         {progress && (
                             <div className="mt-2 flex items-center gap-2">
                                 <WatchProgress value={progress.position / progress.duration} className="flex-1 !bg-veil/15" />
@@ -351,6 +388,7 @@ export default function Title() {
                             {isSeries && details.status && details.status !== 'Ended' && <span>{details.status === 'Returning Series' ? 'Returning' : details.status}</span>}
                             {details.vote_average > 0 && <Rating value={details.vote_average} />}
                             <Button variant="quietLink" size="inline" icon={FiPlay} className="md:hidden !text-[15px]" to={watchLink}>{watchLabel}</Button>
+                            <Button variant="quietLink" size="inline" icon={FiUsers} className="md:hidden !text-[15px]" to={`${watchLink}?together=1`}>Together</Button>
                             {trailer && (
                                 <Button variant="quietLink" size="inline" icon={FiFilm} className="md:hidden !text-[15px]" onClick={() => setTrailerOpen(true)}>Trailer</Button>
                             )}
@@ -366,6 +404,8 @@ export default function Title() {
                         )}
 
                         {isSeries && <AiringInfo details={details} />}
+
+                        <FriendsWithTitle type={type} tmdbId={id} isSeries={isSeries} />
 
                         {/* Library controls */}
                         <div className="mt-6 md:mt-8 rounded-2xl bg-ink-800 p-4 sm:p-5">

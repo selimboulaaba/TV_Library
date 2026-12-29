@@ -84,6 +84,12 @@
     border-radius: 6px;
   }
 
+  /* Edge adds its own reveal/clear buttons; TextField has its own. */
+  input::-ms-reveal,
+  input::-ms-clear {
+    display: none;
+  }
+
   input,
   select,
   textarea {

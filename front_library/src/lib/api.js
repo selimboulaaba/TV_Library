@@ -8,6 +8,8 @@ export const register = (payload) => http.post('/register', payload).then(r => r
 
 export const getMe = () => http.get('/user/' + getUserId()).then(r => r.data)
 export const saveAvatar = (seed) => http.patch(`/user/${getUserId()}/avatar`, { seed }).then(r => r.data)
+// { currentPassword, username?, newPassword? }
+export const updateAccount = (changes) => http.patch(`/user/${getUserId()}/account`, changes).then(r => r.data)
 
 export const getShows = (filters = {}, signal) =>
     http.post('/paginate', { page: 1, ...filters, userId: getUserId() }, { signal }).then(r => r.data)

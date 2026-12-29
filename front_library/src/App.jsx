@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { LibraryProvider } from './lib/library'
+import { PulseProvider } from './lib/pulse'
 import { getUserId } from './lib/auth'
 import AppShell from './components/AppShell'
 import Home from './pages/Home'
@@ -7,13 +8,16 @@ import Library from './pages/Library'
 import Discover from './pages/Discover'
 import Title from './pages/Title'
 import Watch from './pages/Watch'
+import Friends from './pages/Friends'
+import Friend from './pages/Friend'
+import Party from './pages/Party'
 import { Login, Register } from './pages/Auth'
 import NotFound from './pages/NotFound'
 
 function RequireUser({ children }) {
     const location = useLocation()
     if (!getUserId()) return <Navigate to="/login" replace state={{ from: location }} />
-    return <LibraryProvider>{children}</LibraryProvider>
+    return <LibraryProvider><PulseProvider>{children}</PulseProvider></LibraryProvider>
 }
 
 // Old "search" links keep working.
@@ -37,6 +41,9 @@ export default function App() {
                     <Route path="library" element={<Library />} />
                     <Route path="discover" element={<Discover />} />
                     <Route path="search" element={<LegacySearch />} />
+                    <Route path="friends" element={<Friends />} />
+                    <Route path="friends/:friendId" element={<Friend />} />
+                    <Route path="party/:partyId" element={<Party />} />
                     <Route path=":type/:id" element={<Title />} />
                     <Route path=":type/:id/watch" element={<Watch />} />
                 </Route>

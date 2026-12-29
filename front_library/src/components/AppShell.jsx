@@ -1,8 +1,10 @@
 import { NavLink, Outlet, useLocation, useSearchParams } from 'react-router-dom'
-import { FiHome, FiGrid, FiSearch } from 'react-icons/fi'
+import { FiHome, FiGrid, FiSearch, FiUsers } from 'react-icons/fi'
 import Logo from './Logo'
 import { ThemeButton, ThemeSwitch } from './ThemeToggle'
 import ProfileMenu from './ProfileMenu'
+import PartyInvites from './social/PartyInvites'
+import { usePulse } from '../lib/pulse'
 import { STATUSES, StatusMark } from '../lib/status'
 import { useLibrary } from '../lib/library'
 import { getMe } from '../lib/api'
@@ -13,9 +15,16 @@ const NAV = [
     { to: '/', label: 'Home', Icon: FiHome, end: true },
     { to: '/library', label: 'Library', Icon: FiGrid },
     { to: '/discover', label: 'Discover', Icon: FiSearch },
+    { to: '/friends', label: 'Friends', Icon: FiUsers, badge: 'friends' },
 ]
 
-function RailLink({ to, label, Icon, end }) {
+// Open friend requests, on the Friends link.
+function Badge({ count, className = '' }) {
+    if (!count) return null
+    return <span className={'grid place-items-center min-w-5 h-5 px-1.5 rounded-full bg-marquee text-marquee-ink text-[11px] font-bold tnum ' + className} aria-label={`${count} friend request${count > 1 ? 's' : ''}`}>{count}</span>
+}
+
+function RailLink({ to, label, Icon, end, count }) {
     return (
         <NavLink
             to={to}
@@ -28,7 +37,8 @@ function RailLink({ to, label, Icon, end }) {
             {({ isActive }) => (
                 <>
                     <Icon className={'w-[18px] h-[18px] ' + (isActive ? 'text-accent' : '')} aria-hidden="true" />
-                    {label}
+                    <span className="flex-1">{label}</span>
+                    <Badge count={count} />
                 </>
             )}
         </NavLink>
@@ -37,6 +47,8 @@ function RailLink({ to, label, Icon, end }) {
 
 export default function AppShell() {
     const { stats } = useLibrary()
+    const { pulse } = usePulse()
+    const counts = { friends: pulse?.incoming || 0 }
     const { pathname } = useLocation()
     const [params] = useSearchParams()
     const activeStatus = pathname === '/library' ? params.get('status') : null
@@ -61,7 +73,7 @@ export default function AppShell() {
                 </NavLink>
 
                 <nav className="flex flex-col gap-1" aria-label="Main">
-                    {NAV.map(item => <RailLink key={item.to} {...item} />)}
+                    {NAV.map(item => <RailLink key={item.to} {...item} count={counts[item.badge]} />)}
                 </nav>
 
                 <div className="mt-9">
@@ -107,13 +119,15 @@ export default function AppShell() {
                 <Outlet />
             </main>
 
+            <PartyInvites />
+
             {/* Phone bottom bar */}
             <nav
-                className="lg:hidden fixed bottom-0 inset-x-0 z-40 grid grid-cols-3 bg-ink/90 backdrop-blur-md border-t border-veil/[0.06]"
+                className="lg:hidden fixed bottom-0 inset-x-0 z-40 grid grid-cols-4 bg-ink/90 backdrop-blur-md border-t border-veil/[0.06]"
                 style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
                 aria-label="Main"
             >
-                {NAV.map(({ to, label, Icon, end }) => (
+                {NAV.map(({ to, label, Icon, end, badge }) => (
                     <NavLink
                         key={to}
                         to={to}
@@ -125,7 +139,10 @@ export default function AppShell() {
                     >
                         {({ isActive }) => (
                             <>
-                                <Icon className={'w-5 h-5 ' + (isActive ? 'text-accent' : '')} aria-hidden="true" />
+                                <span className="relative">
+                                    <Icon className={'w-5 h-5 ' + (isActive ? 'text-accent' : '')} aria-hidden="true" />
+                                    <Badge count={counts[badge]} className="absolute -top-2 -right-3.5" />
+                                </span>
                                 {label}
                             </>
                         )}

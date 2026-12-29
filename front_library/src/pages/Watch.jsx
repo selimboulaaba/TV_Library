@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { FiArrowLeft, FiCheck, FiChevronLeft, FiChevronRight, FiPlus, FiRotateCcw, FiShield, FiActivity } from 'react-icons/fi'
+import { FiArrowLeft, FiCheck, FiChevronLeft, FiChevronRight, FiPlus, FiRotateCcw, FiShield, FiActivity, FiUsers, FiUserPlus, FiFastForward } from 'react-icons/fi'
 import { getOwnedTitle } from '../lib/api'
+import { createParty } from '../lib/social'
 import { getDetails, getSeason, img, toLibraryPayload } from '../lib/tmdb'
 import { clock, formatEpisode, nextEpisode, parseEpisode, releaseDate, resumePoint, runtime, shortDate, timeLeft } from '../lib/format'
 import { useLibrary } from '../lib/library'
-import { notify } from '../lib/notify'
+import { notify, notifyError } from '../lib/notify'
 import { SOURCES, getPreferredSource, getShield, readPlayerMessage, setPreferredSource, setShield, sourceUrl } from '../lib/sources'
 import Button from '../components/ui/Button'
 import Heading from '../components/ui/Heading'
 import Select from '../components/ui/Select'
+import ChoiceGroup from '../components/ui/ChoiceGroup'
 import EmptyState from '../components/EmptyState'
+import PartyPanel, { SyncBar } from '../components/party/PartyPanel'
+import CallStrip from '../components/party/CallStrip'
+import Countdown from '../components/party/Countdown'
+import InviteDialog from '../components/party/InviteDialog'
 
 // Without allow-popups / allow-top-navigation the player can't open ad tabs or
 // send this page elsewhere. A few players refuse to run sandboxed.
@@ -132,8 +138,13 @@ function StepButton({ dir, target, names, onClick }) {
     )
 }
 
-export default function Watch() {
-    const { id, type } = useParams()
+// Solo, or with `party` (from useParty) as a watch party: the party then
+// decides the title, episode and server, and the side panel holds the
+// people, the call and the chat.
+export default function Watch({ party, inviteOnOpen = false }) {
+    const route = useParams()
+    const id = party ? String(party.party.tmdbId) : route.id
+    const type = party ? party.party.type : route.type
     const [params, setParams] = useSearchParams()
     const navigate = useNavigate()
     const { add, savePlayback, changed } = useLibrary()
@@ -146,6 +157,9 @@ export default function Watch() {
     const [live, setLive] = useState(null) // { time, duration } reported by the player
     const [finished, setFinished] = useState(false)
     const [names, setNames] = useState({})
+    const [starting, setStarting] = useState(false)
+    const [inviteOpen, setInviteOpen] = useState(inviteOnOpen)
+    const [panel, setPanel] = useState('party')
 
     const valid = type === 'MOVIE' || type === 'TV_SERIE'
     const isSeries = type === 'TV_SERIE'
@@ -168,22 +182,24 @@ export default function Watch() {
 
     // Which episode: the URL, else one you stopped partway through, else the one
     // after the last you watched, else the first.
+    const partySeason = party?.party.season, partyEpisode = party?.party.episode
     const current = useMemo(() => {
         if (!isSeries) return null
+        if (party) return { season: partySeason || 1, episode: partyEpisode || 1 }
         if (params.get('s') && params.get('e')) return { season: Number(params.get('s')), episode: Number(params.get('e')) }
         const partway = parseEpisode(resumePoint(doc, doc?.playback?.at || '') ? doc.playback.at : '')
         if (partway) return partway
         if (watchedUpTo) return nextEpisode(doc.pauseAt, details?.seasons) || watchedUpTo
         return { season: seasons[0]?.season_number || 1, episode: 1 }
-    }, [isSeries, params, doc, watchedUpTo, details, seasons])
+    }, [isSeries, params, doc, watchedUpTo, details, seasons, party ? 1 : 0, partySeason, partyEpisode]) // eslint-disable-line react-hooks/exhaustive-deps
 
     // Pin the chosen episode in the URL, so saving progress (which changes the
     // library entry) never moves the player to another episode by itself.
     useEffect(() => {
-        if (isSeries && details && doc !== undefined && current && !(params.get('s') && params.get('e'))) {
+        if (!party && isSeries && details && doc !== undefined && current && !(params.get('s') && params.get('e'))) {
             setParams({ s: String(current.season), e: String(current.episode) }, { replace: true })
         }
-    }, [isSeries, details, doc, current, params, setParams])
+    }, [isSeries, details, doc, current, params, setParams]) // eslint-disable-line react-hooks/exhaustive-deps
 
     const at = current ? formatEpisode(current) : ''
     const prev = useMemo(() => {
@@ -204,7 +220,7 @@ export default function Watch() {
         }))).catch(() => {}))
     }, [isSeries, id, current, prev, next]) // eslint-disable-line react-hooks/exhaustive-deps
 
-    const source = SOURCES.find(s => s.id === sourceId) || SOURCES[0]
+    const source = SOURCES.find(s => s.id === (party?.party.source || sourceId)) || SOURCES[0]
 
     // New episode (or the library entry arriving): open at the saved spot, if any.
     useEffect(() => {
@@ -214,10 +230,24 @@ export default function Watch() {
         setFinished(false)
     }, [at, doc === undefined]) // eslint-disable-line react-hooks/exhaustive-deps
 
+    const partyRef = useRef(party); partyRef.current = party
     const docRef = useRef(doc); docRef.current = doc
     const finishedRef = useRef(false); finishedRef.current = finished
     const lastSaved = useRef(0)
     const liveRef = useRef(null)
+
+    // Someone synced the party: reload the player at that spot. A countdown
+    // that ended a while ago (already over when you joined) is ignored.
+    const cue = party?.cue
+    const [cueKey, setCueKey] = useState('')
+    useEffect(() => {
+        if (!cue || cue.deadline - Date.now() < -3000) return
+        setStart(cue.position)
+        setLive(null)
+        liveRef.current = null
+        lastSaved.current = 0
+        setCueKey(cue.id)
+    }, [cue?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
     const save = useCallback(async (time, duration) => {
         const d = docRef.current
@@ -256,13 +286,17 @@ export default function Watch() {
             const duration = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : prevLive.duration
             liveRef.current = { time, duration }
             setLive(liveRef.current)
+            partyRef.current?.report({ time, duration, at })
             if (!(duration > 0) || !Number.isFinite(time)) return
             if (m.ended || (duration > 300 && time / duration >= FINISHED)) { if (!finishedRef.current) finish(); return }
             if (Math.abs(time - lastSaved.current) >= SAVE_EVERY) save(time, duration)
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
-    }, [save, finish])
+    }, [save, finish, at])
+
+    // Tell the party which episode this player is on, even before it plays.
+    useEffect(() => { party?.report({ at, time: 0, duration: 0 }) }, [at]) // eslint-disable-line react-hooks/exhaustive-deps
 
     // Save when the tab is hidden or the page closes, not just every 15 s.
     useEffect(() => {
@@ -277,7 +311,8 @@ export default function Watch() {
         if (l?.duration && !finishedRef.current) save(l.time, l.duration)
         liveRef.current = null
         lastSaved.current = 0
-        setParams({ s: String(ep.season), e: String(ep.episode) }, { replace: true })
+        if (partyRef.current) partyRef.current.setEpisode(ep)
+        else setParams({ s: String(ep.season), e: String(ep.episode) }, { replace: true })
     }, [save, setParams])
 
     // Shift+N / Shift+P step through episodes.
@@ -298,6 +333,7 @@ export default function Watch() {
         if (l?.time > 30) setStart(l.time)
         setSourceId(value)
         setPreferredSource(value)
+        if (party) party.setSource(value, SOURCES.find(s => s.id === value)?.label)
     }
     const toggleShield = () => setShieldState(on => { setShield(!on); return !on })
 
@@ -305,6 +341,42 @@ export default function Watch() {
         const show = await add(toLibraryPayload(details, type), 'WATCHING')
         if (show) setDoc(show)
     }
+    // Turn this into a watch party at the same episode and server.
+    const startParty = useCallback(async () => {
+        if (!details) return
+        setStarting(true)
+        const res = await createParty({
+            tmdbId: Number(id), type, title: details.title || details.name,
+            poster: details.poster_path || '', backdrop: details.backdrop_path || '',
+            season: current?.season, episode: current?.episode, source: source.id,
+        }).catch(() => null)
+        if (!res?.success) { setStarting(false); notifyError(res?.message || "Couldn't start a watch party. Try again."); return }
+        navigate(`/party/${res.party._id}?invite=1`)
+    }, [details, id, type, current, source.id, navigate])
+
+    // "Watch together" on a title page lands here with ?together=1.
+    const together = !party && params.get('together') === '1'
+    useEffect(() => {
+        if (together && details && doc !== undefined && (!isSeries || current) && !starting) startParty()
+    }, [together, details, doc, current]) // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Jump your own player to where a friend already is (joining mid-way).
+    const catchUpTo = (() => {
+        if (!party || cue || !source.resumes) return null
+        const ahead = party.members
+            .filter(m => String(m.userId) !== String(party.myId) && m.playing && m.at === at && m.duration > 0)
+            .map(m => ({ name: m.username, time: m.time + m.age / 1000 }))
+            .sort((a, b) => b.time - a.time)[0]
+        return ahead && Math.abs(ahead.time - (live?.time || 0)) > 15 ? ahead : null
+    })()
+    const catchUp = () => {
+        setStart(catchUpTo.time + 4)
+        setCueKey(k => k + '+')
+        setLive(null)
+        liveRef.current = null
+        lastSaved.current = 0
+    }
+
     const markMovieWatched = async () => {
         const show = await savePlayback(doc, { status: 'COMPLETED', playback: null, pauseAt: '' })
         if (show) { setDoc(show); notify(`${details.title} marked as watched`) }
@@ -323,7 +395,7 @@ export default function Watch() {
     return (
         <div className="px-4 sm:px-8 lg:px-12 py-5 pb-16">
             <div className="flex items-center gap-3 mb-4">
-                <Button variant="ghost" size="sm" icon={FiArrowLeft} className="-ml-3 shrink-0" onClick={() => navigate(`/${type}/${id}`)}>Details</Button>
+                <Button variant="ghost" size="sm" icon={FiArrowLeft} className="-ml-3 shrink-0" onClick={() => navigate(`/${type}/${id}`)}>{party ? 'Leave' : 'Details'}</Button>
                 <div className="min-w-0 flex-1">
                     <Heading as="h1" size="card" truncate>{title || ' '}</Heading>
                     <p className="text-[14px] text-bone-muted tnum truncate">
@@ -332,14 +404,20 @@ export default function Watch() {
                             : details ? [releaseDate(details.release_date), details.runtime ? runtime(details.runtime) : null].filter(Boolean).join(' · ') : ' '}
                     </p>
                 </div>
+                {party
+                    ? <>
+                        <span className="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-marquee/15 text-accent text-[13px] font-semibold shrink-0"><FiUsers className="w-3.5 h-3.5" aria-hidden="true" />Watch party</span>
+                        <Button size="sm" icon={FiUserPlus} className="shrink-0" onClick={() => setInviteOpen(true)}>Invite</Button>
+                    </>
+                    : <Button size="sm" icon={FiUsers} className="shrink-0" loading={starting} disabled={!details} onClick={startParty}>Watch together</Button>}
             </div>
 
-            <div className={isSeries ? 'grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px] lg:items-stretch' : 'max-w-[1200px]'}>
+            <div className={isSeries || party ? 'grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px] lg:items-stretch' : 'max-w-[1200px]'}>
                 <div className="flex flex-col gap-3 min-w-0">
                     <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-black shadow-2xl">
                         {src
                             ? <iframe
-                                key={src + shield}
+                                key={src + shield + cueKey}
                                 className="absolute inset-0 w-full h-full"
                                 src={src}
                                 title={`${title} · ${source.label}`}
@@ -349,7 +427,17 @@ export default function Watch() {
                                 sandbox={shield ? SANDBOX : undefined}
                             />
                             : <div className="skeleton absolute inset-0" />}
+                        {party && <Countdown cue={cue} resumes={source.resumes} />}
                     </div>
+
+                    {party && <CallStrip party={party} />}
+                    {party && catchUpTo && (
+                        <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-ink-800 p-3">
+                            <p className="flex-1 min-w-[200px] text-[14px] text-bone">{catchUpTo.name} is at <span className="tnum">{clock(catchUpTo.time)}</span>.</p>
+                            <Button size="sm" variant="primary" icon={FiFastForward} onClick={catchUp}>Catch up</Button>
+                        </div>
+                    )}
+                    {party && <SyncBar party={party} liveTime={source.tracks ? live?.time : 0} canTrack={source.tracks && source.resumes} />}
 
                     {/* What's happening with your spot */}
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 min-h-[28px] text-[13px] text-bone-muted">
@@ -432,7 +520,31 @@ export default function Watch() {
                     </div>
                 </div>
 
-                {isSeries && current && seasons.length > 0 && (
+                {party ? (
+                    <div className="min-h-0 lg:relative">
+                        <div className="lg:absolute lg:inset-0 flex flex-col gap-3 min-h-0">
+                            {isSeries && current && seasons.length > 0 && (
+                                <ChoiceGroup
+                                    variant="segmented"
+                                    size="sm"
+                                    label="Side panel"
+                                    className="self-start"
+                                    value={panel}
+                                    onChange={setPanel}
+                                    options={[{ value: 'party', label: 'Party' }, { value: 'episodes', label: 'Episodes' }]}
+                                />
+                            )}
+                            <div className={'flex-1 min-h-[420px] lg:min-h-0 rounded-2xl bg-ink-800 flex flex-col ' + (panel === 'party' || !isSeries ? '' : 'hidden')}>
+                                <PartyPanel party={party} onInvite={() => setInviteOpen(true)} />
+                            </div>
+                            {isSeries && current && seasons.length > 0 && panel === 'episodes' && (
+                                <div className="flex-1 min-h-0">
+                                    <EpisodeList tmdbId={id} seasons={seasons} current={current} watchedUpTo={watchedUpTo} playback={doc?.playback} onPick={goTo} />
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                ) : isSeries && current && seasons.length > 0 && (
                     <div className="min-h-0 lg:relative">
                         <div className="lg:absolute lg:inset-0">
                             <EpisodeList tmdbId={id} seasons={seasons} current={current} watchedUpTo={watchedUpTo} playback={doc?.playback} onPick={goTo} />
@@ -440,6 +552,7 @@ export default function Watch() {
                     </div>
                 )}
             </div>
+            {party && <InviteDialog open={inviteOpen} onClose={() => setInviteOpen(false)} party={party} />}
         </div>
     )
 }

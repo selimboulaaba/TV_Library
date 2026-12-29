@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { FiChevronUp, FiLogOut, FiRefreshCw } from 'react-icons/fi'
+import { FiChevronUp, FiLogOut, FiRefreshCw, FiSettings } from 'react-icons/fi'
 import Avatar from './ui/Avatar'
 import Button from './ui/Button'
+import AccountDialog from './AccountDialog'
 import usePopover, { panelClass } from './ui/usePopover'
 import { saveAvatar } from '../lib/api'
 import { setAvatarSeed, signOut, useCurrentUser } from '../lib/auth'
@@ -20,6 +21,7 @@ export default function ProfileMenu({ variant = 'rail' }) {
     const { open, setOpen, close, triggerRef, panelRef, panelStyle, ready } = usePopover({ align: variant === 'rail' ? 'start' : 'end' })
     const [options, setOptions] = useState(freshOptions)
     const [saving, setSaving] = useState(null)
+    const [accountOpen, setAccountOpen] = useState(false)
 
     useEffect(() => { if (open) setOptions(freshOptions()) }, [open])
     useEffect(() => { if (open && ready) panelRef.current?.querySelector('[aria-checked="true"]')?.focus() }, [open, ready, panelRef])
@@ -126,13 +128,19 @@ export default function ProfileMenu({ variant = 'rail' }) {
                         })}
                     </div>
 
-                    <div className="mt-4 flex items-center justify-between gap-2 border-t border-veil/[0.06] pt-3">
-                        <Button variant="ghost" size="sm" icon={FiRefreshCw} onClick={() => setOptions(freshOptions())}>Shuffle</Button>
-                        <Button variant="danger" size="sm" icon={FiLogOut} onClick={handleSignOut}>Sign out</Button>
+                    <div className="mt-3 flex justify-end">
+                        <Button variant="ghost" size="sm" icon={FiRefreshCw} className="-mr-2" onClick={() => setOptions(freshOptions())}>Shuffle</Button>
+                    </div>
+
+                    {/* Account actions, one per row so long labels never collide. */}
+                    <div className="mt-2 -mx-2 flex flex-col gap-0.5 border-t border-veil/[0.06] pt-2">
+                        <Button variant="ghost" size="sm" block icon={FiSettings} className="!justify-start" onClick={() => { close(false); setAccountOpen(true) }}>Username and password</Button>
+                        <Button variant="danger" size="sm" block icon={FiLogOut} className="!justify-start" onClick={handleSignOut}>Sign out</Button>
                     </div>
                 </div>,
                 document.body
             )}
+            <AccountDialog open={accountOpen} onClose={() => setAccountOpen(false)} />
         </>
     )
 }
