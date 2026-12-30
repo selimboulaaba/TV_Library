@@ -233,9 +233,14 @@ class Pulse {
 
 // --- Watch parties ---
 
+// Someone synced (a countdown, then everyone plays), resumed (the same, but
+// shorter) or paused (everyone stops at `position`). The latest cue is also
+// the party's play state.
 class Cue {
-  Cue({required this.id, required this.position, required this.by, required this.deadline});
+  Cue({required this.id, required this.position, required this.by, required this.deadline, this.kind = 'sync'});
   final String id;
+  final String kind; // sync | pause | resume
+  bool get isPause => kind == 'pause';
   final double position;
   final String by;
   final DateTime deadline; // local clock, from the database's "ms left"
@@ -254,7 +259,8 @@ class PartyState {
         episode = _i(m['episode']),
         source = _s(m['source']),
         cueRaw = _m(m['cue']),
-        cueIn = m['cueIn'] == null ? null : _d(m['cueIn']);
+        cueIn = m['cueIn'] == null ? null : _d(m['cueIn']),
+        admins = [for (final a in (m['admins'] as List? ?? [])) _s(a)];
   final String id;
   final String hostId;
   final int tmdbId;
@@ -267,13 +273,14 @@ class PartyState {
   final String source;
   final Map<String, dynamic>? cueRaw;
   final double? cueIn;
+  final List<String> admins; // members the host lets run the party too
 
   bool get isSeries => type == 'TV_SERIE';
 
   PartyState copyWith({int? season, int? episode, String? source}) => PartyState({
         '_id': id, 'hostId': hostId, 'tmdbId': tmdbId, 'type': type, 'title': title, 'poster': poster, 'backdrop': backdrop,
         'season': season ?? this.season, 'episode': episode ?? this.episode, 'source': source ?? this.source,
-        'cue': cueRaw, 'cueIn': cueIn,
+        'cue': cueRaw, 'cueIn': cueIn, 'admins': admins,
       });
 }
 

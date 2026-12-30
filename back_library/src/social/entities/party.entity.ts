@@ -5,9 +5,11 @@ import mongoose, { Document } from "mongoose";
 // meeting point. Times that several computers compare (presence, countdowns)
 // are written with the database clock ($$NOW), never a local one.
 
-// "Everyone go to `position`, then press play when the countdown ends at `at`."
+// "Everyone go to `position`, then press play when the countdown ends at `at`"
+// (kind 'sync' or 'resume'), or "everyone stop at `position`" (kind 'pause').
 const cueRef = new mongoose.Schema({
     id: String,
+    kind: { type: String, default: 'sync' },
     position: Number,
     at: Date,
     by: String,
@@ -25,6 +27,8 @@ export const partySchema = new mongoose.Schema({
     source: { type: String, required: false, default: '' },
     cue: { type: cueRef, required: false, default: null },
     invited: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+    // Members the host lets run the party too (sync, pause, server, episode).
+    admins: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     seq: { type: Number, default: 0 }, // last chat message number
     expiresAt: { type: Date, required: true },
 }, { timestamps: true });
@@ -83,6 +87,7 @@ partySignalSchema.index({ createdAt: 1 }, { expireAfterSeconds: 120 });
 
 export interface Cue {
     id: string;
+    kind: 'sync' | 'pause' | 'resume';
     position: number;
     at: Date;
     by: string;
@@ -100,6 +105,7 @@ export interface Party extends Document {
     source: string;
     cue?: Cue | null;
     invited: mongoose.Types.ObjectId[];
+    admins: mongoose.Types.ObjectId[];
     seq: number;
     expiresAt: Date;
     createdAt?: Date;

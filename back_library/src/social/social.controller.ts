@@ -79,6 +79,11 @@ export class PartyController {
     return this.parties.control(id, body.userId, body);
   }
 
+  @Post(':id/admin')
+  admin(@Param('id') id: string, @Body() body: { userId: string; memberId: string; admin: boolean }) {
+    return this.parties.setAdmin(id, body.userId, body.memberId, Boolean(body.admin));
+  }
+
   @Post(':id/message')
   message(@Param('id') id: string, @Body() body: { userId: string; text: string }) {
     return this.parties.message(id, body.userId, body.text);

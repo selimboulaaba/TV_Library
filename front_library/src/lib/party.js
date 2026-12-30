@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { controlParty, inviteToParty, leaveParty, leavePartyOnExit, sendPartyMessage, sendPartySignal, syncParty } from './social'
+import { controlParty, inviteToParty, leaveParty, leavePartyOnExit, sendPartyMessage, sendPartySignal, setPartyAdmin, syncParty } from './social'
 import { getUserId } from './auth'
 import { notifyError } from './notify'
 import { PartyCall } from './call'
@@ -26,6 +26,8 @@ export function useParty(partyId) {
     const join = useRef(true)
     const seenCues = useRef(new Map())
     const pending = useRef(null) // optimistic party changes, kept until the server agrees
+    const server = useRef(null) // the party as the server last sent it
+    const sentPlay = useRef(null) // { kind, at }: a pause or resume sent from here, until the server has it
     const callRef = useRef(null)
     if (!callRef.current) {
         callRef.current = new PartyCall({
@@ -61,6 +63,7 @@ export function useParty(partyId) {
                 join.current = false
 
                 const p = res.party
+                server.current = p
                 const mine = pending.current
                 if (mine && Object.entries(mine).every(([k, v]) => p[k] === v)) pending.current = null
                 setParty(pending.current ? { ...p, ...pending.current } : p)
@@ -112,11 +115,14 @@ export function useParty(partyId) {
     }, [partyId])
 
     // Called by the player page whenever the embedded player reports its time.
-    const report = useCallback(({ time, duration, at }) => {
+    // `paused`: the player said it paused, so it stops counting as playing now
+    // rather than once its time has stood still for a while.
+    const report = useCallback(({ time, duration, at, paused }) => {
         const l = local.current
+        if (paused) l.advancedAt = 0
         if (Number.isFinite(time)) {
             // Only a running player moves forward; a new episode resetting to 0 doesn't count.
-            if (duration > 0 && time > 0 && Math.abs(time - l.lastTime) > 0.2) l.advancedAt = Date.now()
+            if (!paused && duration > 0 && time > 0 && Math.abs(time - l.lastTime) > 0.2) l.advancedAt = Date.now()
             l.lastTime = time
             l.time = time
         }
@@ -132,17 +138,37 @@ export function useParty(partyId) {
         if (!res?.success) { pending.current = null; notifyError(res?.message || `Couldn't ${label}. Try again.`) }
     }, [partyId])
 
+    // Everyone to `position`: a countdown then play (sync, resume) or stop there (pause).
+    const sendCue = useCallback(async (position, kind, failure) => {
+        if (kind !== 'sync') sentPlay.current = { kind, at: Date.now() }
+        const res = await controlParty(partyId, { cue: { position: Math.max(0, position), kind } }).catch(() => null)
+        if (!res?.success) { sentPlay.current = null; notifyError(failure) }
+    }, [partyId])
+
+    // Whether the party is paused: the last cue was a pause. A pause or resume
+    // just sent from here counts before the server's answer comes back.
+    const isPaused = useCallback(() => {
+        const mine = sentPlay.current
+        if (mine && Date.now() - mine.at < 5000) return mine.kind === 'pause'
+        return server.current?.cue?.kind === 'pause'
+    }, [])
+
     const actions = useMemo(() => ({
         setEpisode: (ep) => change({ season: ep.season, episode: ep.episode }, 'change the episode'),
         setSource: (id, label) => change({ source: id, sourceLabel: label }, 'change the server'),
-        syncTo: async (position) => {
-            const res = await controlParty(partyId, { cue: { position } }).catch(() => null)
-            if (!res?.success) notifyError("Couldn't sync everyone. Try again.")
-        },
+        syncTo: (position) => sendCue(position, 'sync', "Couldn't sync everyone. Try again."),
+        pauseAll: (position) => sendCue(position, 'pause', "Couldn't pause for everyone."),
+        resumeAll: (position) => sendCue(position, 'resume', "Couldn't resume for everyone."),
+        isPaused,
         say: async (text) => {
             const res = await sendPartyMessage(partyId, text).catch(() => null)
             if (!res?.success) { notifyError("Your message didn't send."); return false }
             return true
+        },
+        // The host lets a member run the party too, or takes it back.
+        setAdmin: async (memberId, admin) => {
+            const res = await setPartyAdmin(partyId, memberId, admin).catch(() => null)
+            if (!res?.success) notifyError(res?.message || "Couldn't change that. Try again.")
         },
         invite: async (ids) => {
             const res = await inviteToParty(partyId, ids).catch(() => null)
@@ -154,7 +180,19 @@ export function useParty(partyId) {
         setMic: (on) => callRef.current.setMic(on),
         setCam: (on) => callRef.current.setCam(on),
         pickDevice: (kind, deviceId) => callRef.current.switchDevice(kind, deviceId),
-    }), [change, partyId])
+    }), [change, sendCue, isPaused, partyId])
 
-    return { status, message, party, members, messages, cue, call: call || callRef.current.snapshot(), myId, report, local, ...actions }
+    // Who runs the party: the host and the admins they picked. Everyone else
+    // follows the leader: the host when here, else the first admin here.
+    const roles = useMemo(() => {
+        const id = String(myId)
+        const host = party ? String(party.hostId) : ''
+        const admins = new Set((party?.admins || []).map(String))
+        const isHost = host === id
+        const here = members.map(m => String(m.userId))
+        const leaderId = here.includes(host) ? host : here.find(m => admins.has(m)) || ''
+        return { isHost, canControl: isHost || admins.has(id), hostId: host, admins, leader: members.find(m => String(m.userId) === leaderId) || null }
+    }, [party, members, myId])
+
+    return { status, message, party, members, messages, cue, call: call || callRef.current.snapshot(), myId, report, local, ...roles, ...actions }
 }

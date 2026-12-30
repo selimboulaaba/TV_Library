@@ -81,7 +81,7 @@ class _WatchScreenState extends State<WatchScreen> with WidgetsBindingObserver {
       final id = await context.read<SocialRepository>().createParty({
         'tmdbId': widget.tmdbId, 'type': widget.type, 'title': _w.title,
         'poster': d['poster_path'] ?? '', 'backdrop': d['backdrop_path'] ?? '',
-        'season': _w.current?.season, 'episode': _w.current?.episode, 'source': _w.source.id,
+        'season': _w.current?.season, 'episode': _w.current?.episode, 'source': 'bingeapi', // best for parties: the page keeps everyone on the same second
       });
       if (mounted) context.pushReplacement('/party/$id?invite=1');
     } catch (e) {

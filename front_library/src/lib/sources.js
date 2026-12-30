@@ -5,6 +5,9 @@
 //   resumes: it accepts a start time (?startAt=), so reopening picks up where you stopped
 //   autoplay: the query parameter that starts playback on load, so a watch
 //     party sync can start everyone's player without anyone pressing play
+//     (autoplayValues: what it takes for on/off, when not true/false)
+//   control: the page can play, pause and jump the player with postMessage
+//     (see playerCommand), so a party stays on the same second without reloads
 
 export const SOURCES = [
     {
@@ -45,6 +48,9 @@ export const SOURCES = [
         id: 'bingeapi',
         label: 'BingeAPI',
         tracks: true,
+        control: true,
+        autoplay: 'autoplay',
+        autoplayValues: ['1', '0'],
         movie: (id) => `https://bingeapi.st/embed/movie/${id}?theme=dark`,
         tv: (id, s, e) => `https://bingeapi.st/embed/tv/${id}/${s}/${e}?theme=dark`,
     },
@@ -52,6 +58,8 @@ export const SOURCES = [
         id: 'vixsrc',
         label: 'VixSrc',
         tracks: true,
+        resumes: true,
+        autoplay: 'autoplay',
         movie: (id) => `https://vixsrc.to/movie/${id}`,
         tv: (id, s, e) => `https://vixsrc.to/tv/${id}/${s}/${e}`,
     },
@@ -88,24 +96,39 @@ export const SOURCES = [
     },
 ]
 
-// Servers a watch party can start by itself: they jump to a time and autoplay.
-export const autoSyncs = (source) => Boolean(source.autoplay && source.resumes)
+// Servers a watch party can start by itself: commanded directly, or they jump
+// to a time and autoplay. `seeks`: it can be put on a given second at all.
+export const autoSyncs = (source) => Boolean(source.control || (source.autoplay && source.resumes))
+export const seeks = (source) => Boolean(source.control || source.resumes)
+// The server a new watch party starts on: the one the page controls directly.
+export const PARTY_SOURCE = 'bingeapi'
 export const AUTO_SYNC_LABELS = SOURCES.filter(autoSyncs).map(s => s.label)
 const list = (names) => names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names[0] || ''
 export const AUTO_SYNC_LIST = list(AUTO_SYNC_LABELS)
 
-export const sourceUrl = (source, type, id, season, episode, start, autoplay = false) => {
+// `start`: seconds to open at; null leaves it to the player (which may pick
+// up its own saved spot). 0 is sent too, so "restart together" really starts
+// at 0:00. `autoplay`: true or false sets the player's parameter (VidLink
+// plays by itself unless told not to); undefined leaves its default.
+export const sourceUrl = (source, type, id, season, episode, start, autoplay) => {
     const url = new URL(type === 'TV_SERIE' ? source.tv(id, season, episode) : source.movie(id))
-    if (source.resumes && start) url.searchParams.set('startAt', String(Math.floor(start)))
-    if (source.autoplay && autoplay) url.searchParams.set(source.autoplay, 'true')
+    if (source.resumes && Number.isFinite(start) && start >= 0) url.searchParams.set('startAt', String(Math.floor(start)))
+    if (source.autoplay && autoplay !== undefined) url.searchParams.set(source.autoplay, (source.autoplayValues || ['true', 'false'])[autoplay ? 0 : 1])
     return url.href
+}
+
+// Play, pause or jump a player that takes commands (source.control). Players
+// drop commands sent before they've loaded: send only after their first message.
+export const playerCommand = (frame, command, value) => {
+    try { frame?.contentWindow?.postMessage({ source: 'bingeapi_player_command', command, value }, '*') } catch { /* frame gone */ }
 }
 
 // Players announce their position in one of three shapes:
 //   { type: 'PLAYER_EVENT', data: { event, currentTime, duration } }   most players
 //   { type: 'PLAYER_EVENT', event: { event, currentTime, duration } }  VixSrc
 //   { source: 'bingeapi_player', event: 'time' | 'duration', info }    BingeAPI
-// Some send JSON strings. Returns { time?, duration?, ended? } or null.
+// Some send JSON strings. Returns { time?, duration?, ended?, event? } or
+// null; `event` is 'play' or 'pause' when the viewer started or paused it.
 export const readPlayerMessage = (raw) => {
     let msg = raw
     if (typeof msg === 'string') { try { msg = JSON.parse(msg) } catch { return null } }
@@ -114,12 +137,14 @@ export const readPlayerMessage = (raw) => {
         if (msg.event === 'time' || msg.event === 'seek') return { time: Number(msg.info) }
         if (msg.event === 'duration') return { duration: Number(msg.info) }
         if (msg.event === 'ended') return { ended: true }
+        if (msg.event === 'play' || msg.event === 'pause') return { event: msg.event }
         return null
     }
     if (msg.type === 'PLAYER_EVENT') {
         const d = msg.data || msg.event
         if (!d || typeof d !== 'object') return null
-        return { time: Number(d.currentTime), duration: Number(d.duration), ended: d.event === 'ended' }
+        const event = d.event === 'play' || d.event === 'pause' ? d.event : undefined
+        return { time: Number(d.currentTime), duration: Number(d.duration), ended: d.event === 'ended', event }
     }
     return null
 }

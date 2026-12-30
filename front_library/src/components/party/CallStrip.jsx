@@ -78,9 +78,9 @@ function Tile({ member, stream, local, state, mic, cam, fill }) {
     )
 }
 
-// Faces of everyone in the call: a row under the player, or a grid in the
-// fullscreen side panel. Their voices play through <CallAudio>.
-export default function CallStrip({ party, grid = false }) {
+// Faces of everyone in the call, you last: a row under the player, or a
+// column (`stack`) in fullscreen. Their voices play through <CallAudio>.
+export default function CallStrip({ party, stack = false }) {
     const { call, members, myId } = party
     const inCall = members.filter(m => m.callId && String(m.userId) !== String(myId))
     if (!call.active && !inCall.length) return null
@@ -88,12 +88,12 @@ export default function CallStrip({ party, grid = false }) {
     const remotes = new Map(call.remotes.map(r => [String(r.userId), r]))
 
     return (
-        <ul className={grid ? 'grid grid-cols-2 gap-2' : 'flex gap-2.5 overflow-x-auto no-scrollbar pb-1'} aria-label="Call">
-            {call.active && me && <Tile member={me} stream={call.local} local state="connected" mic={call.mic} cam={call.cam} fill={grid} />}
+        <ul className={stack ? 'flex flex-col gap-2' : 'flex gap-2.5 overflow-x-auto no-scrollbar pb-1'} aria-label="Call">
             {inCall.map(m => {
                 const r = call.active ? remotes.get(String(m.userId)) : null
-                return <Tile key={m.userId} member={m} stream={r?.stream} state={call.active ? r?.state || 'connecting' : 'connected'} mic={m.mic} cam={m.cam && Boolean(r)} fill={grid} />
+                return <Tile key={m.userId} member={m} stream={r?.stream} state={call.active ? r?.state || 'connecting' : 'connected'} mic={m.mic} cam={m.cam && Boolean(r)} fill={stack} />
             })}
+            {call.active && me && <Tile member={me} stream={call.local} local state="connected" mic={call.mic} cam={call.cam} fill={stack} />}
         </ul>
     )
 }

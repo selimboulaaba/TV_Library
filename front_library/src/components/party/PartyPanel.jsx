@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { FiMic, FiMicOff, FiVideo, FiVideoOff, FiPhoneOff, FiSend, FiUserPlus, FiRefreshCw, FiSettings, FiZap, FiPlay } from 'react-icons/fi'
+import { FiMic, FiMicOff, FiVideo, FiVideoOff, FiPhoneOff, FiSend, FiUserPlus, FiRefreshCw, FiSettings, FiZap, FiPlay, FiStar, FiShield, FiShieldOff, FiCrosshair } from 'react-icons/fi'
 import Avatar from '../ui/Avatar'
 import Button, { IconButton } from '../ui/Button'
 import Select from '../ui/Select'
@@ -26,7 +26,7 @@ const CUE_LEAD_S = 6 // the server starts a sync's countdown this far ahead (Par
 const TONES = { ok: 'text-status-completed', warn: 'text-accent', dim: 'text-bone-dim' }
 
 function People({ party, onInvite }) {
-    const { members, myId, local } = party
+    const { members, myId, local, hostId, admins, isHost } = party
     const l = local.current
     const mine = { time: l.time + (Date.now() - l.advancedAt < 2500 ? (Date.now() - l.advancedAt) / 1000 : 0), duration: l.duration, at: l.at }
     return (
@@ -37,13 +37,22 @@ function People({ party, onInvite }) {
             </div>
             <ul className="mt-1">
                 {members.map(m => {
-                    const isMe = String(m.userId) === String(myId)
+                    const id = String(m.userId)
+                    const isMe = id === String(myId)
                     const s = syncLabel(m, mine, isMe)
+                    const role = id === hostId ? 'Host' : admins.has(id) ? 'Admin' : ''
                     return (
                         <li key={m.userId} className="flex items-center gap-3 py-2">
                             <Avatar seed={m.avatarSeed} size="sm" />
                             <div className="flex-1 min-w-0">
-                                <p className="text-[14px] font-medium text-bone truncate">{m.username}{isMe && <span className="text-bone-dim font-normal"> (you)</span>}</p>
+                                <p className="flex items-center gap-1.5 min-w-0 text-[14px] font-medium text-bone">
+                                    <span className="truncate">{m.username}{isMe && <span className="text-bone-dim font-normal"> (you)</span>}</span>
+                                    {role && (
+                                        <span className="inline-flex items-center gap-1 h-5 px-1.5 rounded-full bg-marquee/15 text-accent text-[11px] font-semibold shrink-0">
+                                            {role === 'Host' ? <FiStar className="w-3 h-3" aria-hidden="true" /> : <FiShield className="w-3 h-3" aria-hidden="true" />}{role}
+                                        </span>
+                                    )}
+                                </p>
                                 <p className={'text-[12px] tnum truncate ' + TONES[s.tone]}>{s.text}</p>
                             </div>
                             {m.callId && (
@@ -51,6 +60,14 @@ function People({ party, onInvite }) {
                                     {m.mic ? <FiMic className="w-3.5 h-3.5" /> : <FiMicOff className="w-3.5 h-3.5 text-danger" />}
                                     {m.cam && <FiVideo className="w-3.5 h-3.5" />}
                                 </span>
+                            )}
+                            {isHost && !isMe && (
+                                <IconButton
+                                    size="sm"
+                                    icon={admins.has(id) ? FiShieldOff : FiShield}
+                                    label={admins.has(id) ? `Remove ${m.username} as admin` : `Make ${m.username} an admin: they can sync, pause and change the server or episode`}
+                                    onClick={() => party.setAdmin(id, !admins.has(id))}
+                                />
                             )}
                         </li>
                     )
@@ -187,12 +204,16 @@ export function Chat({ party }) {
 // Sync controls under the player: send everyone to your spot. Players that
 // can be started from here begin playing on their own when the countdown ends.
 // Says whether this server syncs by itself or needs everyone to press play.
-function SyncMode({ autoStarts, canTrack, sourceLabel, short }) {
-    const badge = autoStarts
+function SyncMode({ autoStarts, commanded, canTrack, sourceLabel, short }) {
+    const badge = commanded
+        ? <span className="inline-flex items-center gap-1 h-6 px-2 rounded-full bg-status-completed/15 text-status-completed text-[12px] font-semibold shrink-0"><FiZap className="w-3 h-3" aria-hidden="true" />Live sync</span>
+        : autoStarts
         ? <span className="inline-flex items-center gap-1 h-6 px-2 rounded-full bg-status-completed/15 text-status-completed text-[12px] font-semibold shrink-0"><FiZap className="w-3 h-3" aria-hidden="true" />Automatic sync</span>
         : <span className="inline-flex items-center gap-1 h-6 px-2 rounded-full bg-marquee/15 text-accent text-[12px] font-semibold shrink-0"><FiPlay className="w-3 h-3" aria-hidden="true" />Manual sync</span>
-    const text = autoStarts
-        ? (short ? 'Everyone starts by themselves.' : "Everyone's player jumps to the same spot and starts playing by itself after a short countdown. Nobody has to do anything.")
+    const text = commanded
+        ? (short ? 'Everyone stays on your second: play, pause and jumps are shared.' : `Everyone stays on the same second as you: when you play, pause or jump in ${sourceLabel}, everyone's player does the same at once.`)
+        : autoStarts
+        ? (short ? 'Everyone starts by themselves. Pause and play are shared.' : "Everyone's player jumps to the same spot and starts playing by itself after a short countdown. Pausing or resuming your player does the same for everyone.")
         : canTrack
             ? (short ? `Everyone presses play at zero. ${AUTO_SYNC_LIST} sync automatically.` : `${sourceLabel} can't be started from here: everyone's player jumps to the same spot, then each person presses play when the countdown ends. Switch to ${AUTO_SYNC_LIST} for automatic sync.`)
             : (short ? `Restarts from 0:00; everyone presses play. ${AUTO_SYNC_LIST} sync automatically.` : `${sourceLabel} can't jump to a time or start by itself, so syncing restarts everyone from the beginning and each person presses play at zero. Switch to ${AUTO_SYNC_LIST} for automatic sync.`)
@@ -204,7 +225,7 @@ function SyncMode({ autoStarts, canTrack, sourceLabel, short }) {
     )
 }
 
-export function SyncBar({ party, liveTime, canTrack, autoStarts, sourceLabel, compact = false }) {
+export function SyncBar({ party, liveTime, canTrack, autoStarts, commanded = false, sourceLabel, compact = false }) {
     // While you're playing, the countdown is aimed at where you'll be when it
     // ends, so your own player carries on without a jump.
     const ahead = liveTime > 0 && Date.now() - party.local.current.advancedAt < 2500 ? CUE_LEAD_S : 0
@@ -214,7 +235,7 @@ export function SyncBar({ party, liveTime, canTrack, autoStarts, sourceLabel, co
         </Button>
         <Button size="sm" onClick={() => party.syncTo(0)}>{compact ? 'Restart together' : 'Start together from 0:00'}</Button>
     </>
-    const mode = <SyncMode autoStarts={autoStarts} canTrack={canTrack} sourceLabel={sourceLabel} short={compact} />
+    const mode = <SyncMode autoStarts={autoStarts} commanded={commanded} canTrack={canTrack} sourceLabel={sourceLabel} short={compact} />
     if (compact) return <div className="flex flex-col gap-2"><div className="flex flex-wrap gap-2">{buttons}</div>{mode}</div>
     return (
         <div className="flex flex-col gap-2.5 rounded-2xl bg-ink-800 p-3">
@@ -222,6 +243,31 @@ export function SyncBar({ party, liveTime, canTrack, autoStarts, sourceLabel, co
             {mode}
         </div>
     )
+}
+
+// For members: who they follow and how close they are. The host and admins
+// run the party; a member's player keeps up with the leader by itself, and
+// "Resync" pulls it back right away (after pausing it yourself, for one).
+export function FollowBar({ party, liveTime, autoFollows, onResync, compact = false }) {
+    const { leader } = party
+    const l = party.local.current
+    const mine = { time: (liveTime || 0) + (Date.now() - l.advancedAt < 2500 ? 0.5 : 0), duration: l.duration, at: l.at }
+    const state = leader && syncLabel(leader, mine, false)
+    const status = leader
+        ? <p className="flex-1 min-w-0 text-[14px] text-bone truncate">Following <span className="font-semibold">{leader.username}</span>{state && <span className={' text-[13px] ' + TONES[state.tone]}> · {state.text}</span>}</p>
+        : <p className="flex-1 min-w-0 text-[14px] text-bone-muted">Waiting for the host or an admin to join</p>
+    const note = autoFollows
+        ? 'The host runs the party: your player follows them by itself.'
+        : "The host runs the party. This server can't follow by itself: press play when they sync."
+    const body = <>
+        <div className="flex items-center gap-2 min-w-0">
+            {status}
+            <Button size="sm" icon={FiCrosshair} disabled={!leader} onClick={onResync}>Resync</Button>
+        </div>
+        <p className="text-[12px] text-bone-dim">{note}</p>
+    </>
+    if (compact) return <div className="flex flex-col gap-1.5">{body}</div>
+    return <div className="flex flex-col gap-1.5 rounded-2xl bg-ink-800 p-3">{body}</div>
 }
 
 export default function PartyPanel({ party, onInvite }) {

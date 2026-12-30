@@ -129,7 +129,7 @@ class PartyController extends ChangeNotifier with WidgetsBindingObserver {
         final id = '${cueRaw['id']}';
         _seenCues.putIfAbsent(id, () => DateTime.now().add(Duration(milliseconds: state!.cueIn!.round())));
         if (cue?.id != id) {
-          cue = Cue(id: id, position: (cueRaw['position'] as num?)?.toDouble() ?? 0, by: '${cueRaw['by'] ?? ''}', deadline: _seenCues[id]!);
+          cue = Cue(id: id, position: (cueRaw['position'] as num?)?.toDouble() ?? 0, by: '${cueRaw['by'] ?? ''}', deadline: _seenCues[id]!, kind: '${cueRaw['kind'] ?? 'sync'}');
         }
       } else {
         cue = null;
@@ -161,10 +161,12 @@ class PartyController extends ChangeNotifier with WidgetsBindingObserver {
     _schedule();
   }
 
-  // The player reported its time (or the episode changed).
-  void report({double? time, double? duration, String? at}) {
+  // The player reported its time (or the episode changed). `paused`: it said
+  // it paused, so it stops counting as playing right away.
+  void report({double? time, double? duration, String? at, bool paused = false}) {
+    if (paused) _advancedAt = DateTime.fromMillisecondsSinceEpoch(0);
     if (time != null && time.isFinite) {
-      if ((duration ?? _duration) > 0 && time > 0 && (time - _lastTime).abs() > 0.2) _advancedAt = DateTime.now();
+      if (!paused && (duration ?? _duration) > 0 && time > 0 && (time - _lastTime).abs() > 0.2) _advancedAt = DateTime.now();
       _lastTime = time;
       _time = time;
     }
@@ -195,20 +197,65 @@ class PartyController extends ChangeNotifier with WidgetsBindingObserver {
   Map<String, dynamic> _stateJson(PartyState s) => {
         '_id': s.id, 'hostId': s.hostId, 'tmdbId': s.tmdbId, 'type': s.type, 'title': s.title, 'poster': s.poster,
         'backdrop': s.backdrop, 'season': s.season, 'episode': s.episode, 'source': s.source, 'cue': s.cueRaw, 'cueIn': s.cueIn,
+        'admins': s.admins,
       };
+
+  // Only the host and the admins they picked run the party: sync, pause,
+  // the server and the episode. Everyone else follows the leader.
+  bool get isHost => state != null && state!.hostId == myId;
+  bool get canControl => state != null && (state!.hostId == myId || state!.admins.contains(myId));
+  bool isAdmin(String userId) => state?.admins.contains(userId) ?? false;
+
+  // Whose player everyone follows: the host while here, else the first admin.
+  PartyMember? get leader {
+    final s = state;
+    if (s == null) return null;
+    return members.where((m) => m.userId == s.hostId).firstOrNull ?? members.where((m) => s.admins.contains(m.userId)).firstOrNull;
+  }
+
+  Future<void> setAdmin(String memberId, bool admin) async {
+    String? failure;
+    try {
+      failure = await _social.setPartyAdmin(partyId, memberId, admin);
+    } catch (_) {
+      failure = '';
+    }
+    if (failure != null) {
+      notice = failure.isNotEmpty ? failure : "Couldn't change that. Try again.";
+      _notify();
+    } else {
+      _schedule(const Duration(milliseconds: 50));
+    }
+  }
 
   Future<void> setEpisode(int season, int episode) => _change({'season': season, 'episode': episode}, 'change the episode');
   Future<void> setSource(String id, String label) => _change({'source': id}, 'change the server', label);
 
-  Future<void> syncTo(double position) async {
+  Future<void> syncTo(double position) => _sendCue(position, 'sync', "Couldn't sync everyone. Try again.");
+  Future<void> pauseAll(double position) => _sendCue(position, 'pause', "Couldn't pause for everyone.");
+  Future<void> resumeAll(double position) => _sendCue(position, 'resume', "Couldn't resume for everyone.");
+
+  ({String kind, DateTime at})? _sentPlay; // a pause or resume sent from here, until the server has it
+
+  // Whether the party is paused: the last cue was a pause. A pause or resume
+  // just sent from here counts before the server's answer comes back.
+  bool get isPaused {
+    final mine = _sentPlay;
+    if (mine != null && DateTime.now().difference(mine.at) < const Duration(seconds: 5)) return mine.kind == 'pause';
+    return state?.cueRaw?['kind'] == 'pause';
+  }
+
+  Future<void> _sendCue(double position, String kind, String failure) async {
+    if (kind != 'sync') _sentPlay = (kind: kind, at: DateTime.now());
     bool ok;
     try {
-      ok = await _social.controlParty(partyId, {'cue': {'position': position}});
+      ok = await _social.controlParty(partyId, {'cue': {'position': position < 0 ? 0 : position, 'kind': kind}});
     } catch (_) {
       ok = false;
     }
     if (!ok) {
-      notice = "Couldn't sync everyone. Try again.";
+      _sentPlay = null;
+      notice = failure;
       _notify();
     }
   }

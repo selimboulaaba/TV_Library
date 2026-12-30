@@ -10,7 +10,10 @@ import { PRESENT_MS, SocialService } from './social.service';
 
 const oid = (id: string) => (Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : null);
 const PARTY_LIFETIME_MS = 2 * 24 * 3600 * 1000;
-const CUE_LEAD_MS = 6000; // time to load the player before everyone presses play
+// How long before a cue takes effect: a sync gives everyone time to load the
+// player; a resume only a moment to show who resumed; a pause is immediate.
+const CUE_LEAD_MS = { sync: 6000, resume: 3000, pause: 0 };
+type CueKind = keyof typeof CUE_LEAD_MS;
 const pad = (n: number) => String(n).padStart(2, '0');
 const num = (v: unknown, max: number) => {
   const n = Number(v);
@@ -168,11 +171,19 @@ export class PartyService {
     return this.memberModel.findOne({ partyId: id, userId: me }).select('username');
   }
 
-  // Changes everyone sees: the episode, the server, or a countdown to sync.
-  async control(partyId: string, userId: string, body: { season?: number; episode?: number; source?: string; sourceLabel?: string; cue?: { position: number } }) {
+  // Changes everyone sees: the episode, the server, or a cue: a countdown to
+  // sync, someone pausing, or someone resuming. The latest cue is also the
+  // party's play state (paused after a pause, playing otherwise). Only the
+  // host and the admins they picked run the party.
+  async control(partyId: string, userId: string, body: { season?: number; episode?: number; source?: string; sourceLabel?: string; cue?: { position: number; kind?: CueKind } }) {
     const id = oid(partyId), me = oid(userId);
     const who = id && me && await this.member(id, me);
     if (!who) return { success: false, message: 'Join the party first' };
+    const party = await this.partyModel.findById(id).select('hostId admins');
+    if (!party) return { success: false, message: 'This party has ended' };
+    if (!party.hostId.equals(me) && !(party.admins || []).some(a => a.equals(me))) {
+      return { success: false, message: 'Only the host and admins can change this' };
+    }
     const user = { _id: me, username: who.username };
 
     if (body.season !== undefined && body.episode !== undefined) {
@@ -187,12 +198,29 @@ export class PartyService {
     }
     if (body.cue) {
       const position = num(body.cue.position, 1e6);
+      const kind: CueKind = body.cue.kind && body.cue.kind in CUE_LEAD_MS ? body.cue.kind : 'sync';
       await this.partyModel.updateOne({ _id: id }, [{
-        $set: { cue: { id: lit(randomBytes(6).toString('hex')), position: lit(position), by: lit(user.username), at: { $add: ['$$NOW', CUE_LEAD_MS] } } },
+        $set: { cue: { id: lit(randomBytes(6).toString('hex')), kind: lit(kind), position: lit(position), by: lit(user.username), at: { $add: ['$$NOW', CUE_LEAD_MS[kind]] } } },
       }]);
-      const m = Math.floor(position / 60), s = Math.floor(position % 60);
-      await this.say(id, `${user.username} synced everyone to ${m}:${pad(s)}`);
+      const spot = `${Math.floor(position / 60)}:${pad(Math.floor(position % 60))}`;
+      const verb = { sync: 'synced everyone to', pause: 'paused at', resume: 'resumed at' }[kind];
+      await this.say(id, `${user.username} ${verb} ${spot}`);
     }
+    return { success: true };
+  }
+
+  // The host gives or takes back a member's right to run the party.
+  async setAdmin(partyId: string, userId: string, memberId: string, admin: boolean) {
+    const id = oid(partyId), me = oid(userId), target = oid(memberId);
+    if (!id || !me || !target) return { success: false };
+    const party = await this.partyModel.findById(id).select('hostId');
+    if (!party) return { success: false, message: 'This party has ended' };
+    if (!party.hostId.equals(me)) return { success: false, message: 'Only the host can choose admins' };
+    if (party.hostId.equals(target)) return { success: false, message: 'The host can already change everything' };
+    const [host, who] = await Promise.all([this.member(id, me), this.member(id, target)]);
+    if (!who) return { success: false, message: "They're not in the party anymore" };
+    await this.partyModel.updateOne({ _id: id }, admin ? { $addToSet: { admins: target } } : { $pull: { admins: target } });
+    await this.say(id, admin ? `${host?.username || 'The host'} made ${who.username} an admin` : `${who.username} is no longer an admin`);
     return { success: true };
   }
 

@@ -60,6 +60,14 @@ class SocialRepository {
 
   Future<void> signal(String id, Map<String, dynamic> signal) => _api.post('/parties/$id/signal', {...signal, 'userId': me});
 
+  // The host makes a member an admin or takes it back. Null when it worked,
+  // else the server's reason.
+  Future<String?> setPartyAdmin(String id, String memberId, bool admin) async {
+    final res = await _api.post('/parties/$id/admin', {'userId': me, 'memberId': memberId, 'admin': admin});
+    if (res is Map && res['success'] == true) return null;
+    return res is Map ? '${res['message'] ?? ''}' : '';
+  }
+
   Future<bool> invite(String id, List<String> friendIds) async {
     final res = await _api.post('/parties/$id/invite', {'userId': me, 'friendIds': friendIds});
     return res is Map && res['success'] == true;

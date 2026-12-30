@@ -24,6 +24,7 @@ export const syncParty = (id, body, signal) => http.post(`/parties/${id}/sync`, 
 export const controlParty = (id, changes) => http.post(`/parties/${id}/control`, { ...changes, userId: me() }).then(data)
 export const sendPartyMessage = (id, text) => http.post(`/parties/${id}/message`, { userId: me(), text }).then(data)
 export const sendPartySignal = (id, signal) => http.post(`/parties/${id}/signal`, { ...signal, userId: me() }).then(data)
+export const setPartyAdmin = (id, memberId, admin) => http.post(`/parties/${id}/admin`, { userId: me(), memberId, admin }).then(data)
 export const inviteToParty = (id, friendIds) => http.post(`/parties/${id}/invite`, { userId: me(), friendIds }).then(data)
 export const leaveParty = (id) => http.post(`/parties/${id}/leave`, { userId: me() }).then(data)
 

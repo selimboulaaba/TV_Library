@@ -7,14 +7,28 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import 'sources.dart';
 
+// Sends commands to the player inside the current PlayerView (BingeAPI takes
+// play, pause and seek by postMessage). Nothing is sent while no view is up.
+class PlayerRemote {
+  Future<void> Function(String js)? _run;
+
+  void post(Map<String, dynamic> message) {
+    final run = _run;
+    if (run == null) return;
+    final json = jsonEncode(message);
+    run("(function(){var f=document.querySelector('iframe');if(f&&f.contentWindow)f.contentWindow.postMessage($json,'*');})()").catchError((_) {});
+  }
+}
+
 // The embed player inside a small local page whose position messages are
 // passed back to the app. Ads are kept out by the WebView itself: it opens no
 // new windows, and the page refuses to be navigated away. (Unlike the
 // website, no iframe sandbox: the main players refuse to run sandboxed.)
 class PlayerView extends StatefulWidget {
-  const PlayerView({super.key, required this.url, required this.onMessage});
+  const PlayerView({super.key, required this.url, required this.onMessage, this.remote});
   final String url;
   final ValueChanged<PlayerMessage> onMessage;
+  final PlayerRemote? remote;
 
   @override
   State<PlayerView> createState() => _PlayerViewState();
@@ -81,7 +95,14 @@ class _PlayerViewState extends State<PlayerView> {
         },
       );
     }
+    widget.remote?._run = _controller.runJavaScript;
     _load();
+  }
+
+  @override
+  void dispose() {
+    if (widget.remote?._run == _controller.runJavaScript) widget.remote?._run = null;
+    super.dispose();
   }
 
   @override

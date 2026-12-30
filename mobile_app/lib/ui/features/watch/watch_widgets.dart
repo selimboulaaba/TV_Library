@@ -37,6 +37,7 @@ class PlayerFrame extends StatelessWidget {
               key: ValueKey('$url|${controller.reloadKey}'),
               url: url,
               onMessage: controller.onPlayerMessage,
+              remote: controller.remote,
             )
           else
             Center(child: controller.error != null
@@ -152,7 +153,7 @@ class EpisodeSteps extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
-          onTap: target == null ? null : () => w.goTo(target),
+          onTap: target == null || !w.canControl ? null : () => w.goTo(target),
           child: Opacity(
             opacity: target == null ? 0.4 : 1,
             child: Padding(
@@ -193,7 +194,12 @@ class ServerPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final w = controller;
+    final locked = !w.canControl;
     return ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 24), children: [
+      if (locked) ...[
+        Text('Only the host or an admin can change the server.', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.accent)),
+        const SizedBox(height: 8),
+      ],
       Text(
         inParty
             ? "If one doesn't play, try the next. The pulse icon saves your spot; the bolt syncs automatically."
@@ -205,7 +211,7 @@ class ServerPanel extends StatelessWidget {
         for (final s in sources)
           ChoiceChip(
             selected: s.id == w.source.id,
-            onSelected: (_) => w.pickSource(s.id),
+            onSelected: locked ? null : (_) => w.pickSource(s.id),
             label: Row(mainAxisSize: MainAxisSize.min, children: [
               Text(s.label, style: TextStyle(color: s.id == w.source.id ? c.ink : c.boneMuted)),
               if (s.tracks) ...[const SizedBox(width: 6), Icon(Icons.monitor_heart_outlined, size: 15, color: s.id == w.source.id ? c.ink : c.watching, semanticLabel: 'saves your spot')],
@@ -216,9 +222,11 @@ class ServerPanel extends StatelessWidget {
       if (inParty) ...[
         const SizedBox(height: 14),
         Text(
-          w.source.autoStarts
+          w.source.control
+              ? "In a party, ${w.source.label} is played, paused and moved by the app itself, so everyone stays on the host's second without reloading."
+              : w.source.autoStarts
               ? "In a party, ${w.source.label} syncs automatically: when someone syncs, everyone's player jumps to the same spot and starts by itself."
-              : '${w.source.label} has to be synced by hand: after a sync, everyone presses play when the countdown ends${w.source.resumes ? '' : ' (and it can only restart from the beginning)'}. Only VidLink, VidFast or VidNest sync automatically.',
+              : "${w.source.label} has to be synced by hand: after a sync, everyone presses play when the countdown ends${w.source.resumes ? '' : " (it can't jump, so skip to the time shown)"}. Only $autoSyncList sync automatically.",
           style: TextStyle(fontSize: 13, color: w.source.autoStarts ? c.completed : c.accent, height: 1.4),
         ),
       ],
@@ -279,6 +287,11 @@ class _EpisodeListState extends State<EpisodeList> {
     final episodes = (_data?['episodes'] as List?) ?? [];
 
     return Column(children: [
+      if (!w.canControl)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          child: Text('Only the host or an admin can change the episode.', style: TextStyle(fontSize: 13, color: c.accent)),
+        ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
         child: Row(children: [
@@ -327,7 +340,7 @@ class _EpisodeListState extends State<EpisodeList> {
                           ),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(14),
-                            onTap: unaired && !isCurrent ? null : () => w.goTo(ep),
+                            onTap: (unaired && !isCurrent) || !w.canControl ? null : () => w.goTo(ep),
                             child: Padding(
                               padding: const EdgeInsets.all(8),
                               child: Row(children: [

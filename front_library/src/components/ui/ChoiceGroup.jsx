@@ -6,8 +6,9 @@ import { useRef } from 'react'
 //  tabs      — underlined tabs with counts (library status)
 // options: [{ value, label?, icon?: ReactNode, after?: ReactNode | (on) => ReactNode, count?, aria? }]
 // `after` sits behind the label (status badges); as a function it can restyle for the selected look.
-// Arrow keys move the selection, as native radio groups do.
-export default function ChoiceGroup({ options, value, onChange, label, variant = 'segmented', size = 'md', className = '' }) {
+// Arrow keys move the selection, as native radio groups do. `disabled` shows
+// the choice without letting it change.
+export default function ChoiceGroup({ options, value, onChange, label, variant = 'segmented', size = 'md', disabled = false, className = '' }) {
     const ref = useRef(null)
     const role = variant === 'tabs' ? 'tablist' : 'radiogroup'
     const itemRole = variant === 'tabs' ? 'tab' : 'radio'
@@ -15,7 +16,7 @@ export default function ChoiceGroup({ options, value, onChange, label, variant =
 
     const onKeyDown = (e) => {
         const keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
-        if (!(e.key in keys) && e.key !== 'Home' && e.key !== 'End') return
+        if (disabled || (!(e.key in keys) && e.key !== 'Home' && e.key !== 'End')) return
         e.preventDefault()
         const next = e.key === 'Home' ? 0 : e.key === 'End' ? options.length - 1 : (index + keys[e.key] + options.length) % options.length
         onChange(options[next].value)
@@ -44,7 +45,7 @@ export default function ChoiceGroup({ options, value, onChange, label, variant =
     }[variant]
 
     return (
-        <div ref={ref} role={role} aria-label={label} onKeyDown={onKeyDown} className={styles.group + ' ' + className}>
+        <div ref={ref} role={role} aria-label={label} aria-disabled={disabled || undefined} onKeyDown={onKeyDown} className={styles.group + ' ' + (disabled ? 'opacity-60 ' : '') + className}>
             {options.map((o, i) => {
                 const on = o.value === value
                 return (
@@ -57,8 +58,9 @@ export default function ChoiceGroup({ options, value, onChange, label, variant =
                         aria-label={o.aria}
                         title={o.aria}
                         tabIndex={i === index ? 0 : -1}
+                        disabled={disabled}
                         onClick={() => onChange(o.value)}
-                        className={styles.item + ' ' + (on ? styles.on : styles.off)}
+                        className={styles.item + ' ' + (on ? styles.on : styles.off) + (disabled ? ' pointer-events-none' : '')}
                     >
                         {o.icon}
                         {o.label}

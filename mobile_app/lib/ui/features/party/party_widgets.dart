@@ -9,16 +9,20 @@ import '../../../domain/format.dart';
 import '../../../domain/models.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../watch/sources.dart';
+import '../watch/watch_controller.dart';
 import 'party_controller.dart';
 
-// Big countdown over the player after someone syncs. Players that can start
-// by themselves do so at zero; with the others, everyone presses play.
+// Big notice over the player when someone syncs, pauses or resumes. Syncs
+// and resumes count down: players that can start by themselves do so at
+// zero; with the others, everyone presses play. A pause shows who paused.
 class CountdownOverlay extends StatefulWidget {
-  const CountdownOverlay({super.key, required this.cue, required this.resumes, required this.autoStarts, this.needsPress = false});
+  const CountdownOverlay({super.key, required this.cue, required this.resumes, required this.autoStarts, this.needsPress = false, this.lostSpot});
   final Cue? cue;
   final bool resumes;
   final bool autoStarts;
   final bool needsPress;
+  final double? lostSpot; // a sync couldn't put this player there: ask to skip
   @override
   State<CountdownOverlay> createState() => _CountdownOverlayState();
 }
@@ -41,23 +45,46 @@ class _CountdownOverlayState extends State<CountdownOverlay> {
   Widget build(BuildContext context) {
     final cue = widget.cue;
     final c = context.colors;
-    if (widget.needsPress) {
-      return IgnorePointer(
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: Container(
-            margin: const EdgeInsets.all(10),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(color: c.scrim.withValues(alpha: 0.86), borderRadius: BorderRadius.circular(14)),
-            child: Text("The player didn't start by itself. Press play and it catches up.", style: TextStyle(color: c.onScrim, fontSize: 13.5, fontWeight: FontWeight.w600)),
+    Widget hint(String text) => IgnorePointer(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: Container(
+              margin: const EdgeInsets.all(10),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(color: c.scrim.withValues(alpha: 0.86), borderRadius: BorderRadius.circular(14)),
+              child: Text(text, style: TextStyle(color: c.onScrim, fontSize: 13.5, fontWeight: FontWeight.w600)),
+            ),
           ),
-        ),
-      );
-    }
+        );
+    if (widget.needsPress) return hint("The player didn't start by itself. Press play and it catches up.");
     if (cue == null) return const SizedBox.shrink();
     final left = cue.deadline.difference(DateTime.now()).inMilliseconds;
-    if (left < -2500) return const SizedBox.shrink();
+    // A pause on a server that can't jump stays up longer: everyone pauses by hand.
+    final shownFor = cue.isPause ? (widget.resumes ? 3500 : 8000) : 2500;
+    if (left < -shownFor) {
+      final lostSpot = widget.lostSpot;
+      return lostSpot == null ? const SizedBox.shrink() : hint('Your player opened at its own saved spot. Skip to ${clock(lostSpot)} to be with everyone.');
+    }
     final go = left <= 0;
+    final spot = clock(cue.position);
+    final String big, line, by;
+    if (cue.isPause) {
+      big = 'Paused';
+      line = widget.resumes ? 'Everyone stopped at the same spot' : 'Pause your player too';
+      by = '${cue.by} paused at $spot';
+    } else if (cue.kind == 'resume') {
+      big = go ? (widget.autoStarts ? 'Go' : 'Play') : '${(left / 1000).ceil()}';
+      line = widget.autoStarts
+          ? (go ? 'Resuming everyone together' : 'Everyone resumes at zero')
+          : go ? 'Press play now' : 'Get ready to press play at zero';
+      by = '${cue.by} resumed at $spot';
+    } else {
+      big = go ? (widget.autoStarts ? 'Go' : 'Play') : '${(left / 1000).ceil()}';
+      line = widget.autoStarts
+          ? (go ? 'Starting everyone together' : 'Everyone starts playing at zero')
+          : go ? 'Press play now' : !widget.resumes && cue.position > 5 ? 'Skip to $spot and press play at zero' : 'Get ready to press play at zero';
+      by = '${cue.by} synced everyone${cue.position > 5 ? ' to $spot' : ' to the start'}';
+    }
     return IgnorePointer(
       child: Align(
         alignment: Alignment.topCenter,
@@ -66,19 +93,13 @@ class _CountdownOverlayState extends State<CountdownOverlay> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(color: c.scrim.withValues(alpha: 0.86), borderRadius: BorderRadius.circular(16)),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Text(go ? (widget.autoStarts ? 'Go' : 'Play') : '${(left / 1000).ceil()}', style: display(context, 46, color: go ? c.marquee : c.onScrim)),
+            Text(big, style: display(context, cue.isPause ? 34 : 46, color: go && !cue.isPause ? c.marquee : c.onScrim)),
             const SizedBox(width: 12),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 210),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(
-                  widget.autoStarts
-                      ? (go ? 'Starting everyone together' : 'Everyone starts playing at zero')
-                      : go ? 'Press play now' : !widget.resumes && cue.position > 5 ? 'Skip to ${clock(cue.position)} and press play at zero' : 'Get ready to press play at zero',
-                  style: TextStyle(color: c.onScrim, fontSize: 13.5, fontWeight: FontWeight.w600),
-                ),
-                Text('${cue.by} synced everyone${cue.position > 5 ? ' to ${clock(cue.position)}' : ' to the start'}',
-                    style: TextStyle(color: c.onScrim.withValues(alpha: 0.7), fontSize: 12)),
+                Text(line, style: TextStyle(color: c.onScrim, fontSize: 13.5, fontWeight: FontWeight.w600)),
+                Text(by, style: TextStyle(color: c.onScrim.withValues(alpha: 0.7), fontSize: 12)),
               ]),
             ),
           ]),
@@ -98,53 +119,113 @@ class CallStrip extends StatelessWidget {
     final call = party.call;
     final others = party.members.where((m) => m.callId.isNotEmpty && m.userId != party.myId).toList();
     if (!call.active && others.isEmpty) return const SizedBox.shrink();
-    final me = party.members.where((m) => m.userId == party.myId).firstOrNull;
     return SizedBox(
       height: 104,
-      child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), children: [
-        if (call.active && me != null)
-          _Tile(name: 'You', seed: me.avatarSeed, renderer: call.cam ? call.localRenderer : null, mirror: true, mic: call.mic, state: 'connected'),
-        for (final m in others)
-          Builder(builder: (_) {
-            final p = call.active ? call.peers[m.userId] : null;
-            final hasVideo = m.cam && p?.stream != null && (p!.stream!.getVideoTracks().isNotEmpty);
-            return _Tile(
-              name: m.username, seed: m.avatarSeed, renderer: hasVideo ? p.renderer : null, mic: m.mic,
-              state: call.active ? (p?.state ?? 'connecting') : 'connected',
-            );
-          }),
-      ]),
+      child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), children: callTiles(party)),
     );
   }
 }
 
-// The same faces in a two-column grid, for the fullscreen side panel.
-class CallGrid extends StatelessWidget {
-  const CallGrid({super.key, required this.party});
+// Everyone in the call, others first and you last.
+List<Widget> callTiles(PartyController party, {double? width = 150}) {
+  final call = party.call;
+  final others = party.members.where((m) => m.callId.isNotEmpty && m.userId != party.myId);
+  final me = party.members.where((m) => m.userId == party.myId).firstOrNull;
+  return [
+    for (final m in others)
+      Builder(builder: (_) {
+        final p = call.active ? call.peers[m.userId] : null;
+        final hasVideo = m.cam && p?.stream != null && (p!.stream!.getVideoTracks().isNotEmpty);
+        return _Tile(
+          name: m.username, seed: m.avatarSeed, renderer: hasVideo ? p.renderer : null, mic: m.mic,
+          state: call.active ? (p?.state ?? 'connecting') : 'connected', width: width,
+        );
+      }),
+    if (call.active && me != null)
+      _Tile(name: 'You', seed: me.avatarSeed, renderer: call.cam ? call.localRenderer : null, mirror: true, mic: call.mic, state: 'connected', width: width),
+  ];
+}
+
+// The same faces one under another, for the fullscreen side panel, under a
+// header that folds them away.
+class CallColumn extends StatelessWidget {
+  const CallColumn({super.key, required this.party, required this.open, required this.onToggle});
   final PartyController party;
+  final bool open;
+  final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
-    final call = party.call;
-    final others = party.members.where((m) => m.callId.isNotEmpty && m.userId != party.myId).toList();
-    final me = party.members.where((m) => m.userId == party.myId).firstOrNull;
-    final tiles = <Widget>[
-      if (call.active && me != null)
-        _Tile(name: 'You', seed: me.avatarSeed, renderer: call.cam ? call.localRenderer : null, mirror: true, mic: call.mic, state: 'connected', width: null),
-      for (final m in others)
-        Builder(builder: (_) {
-          final p = call.active ? call.peers[m.userId] : null;
-          final hasVideo = m.cam && p?.stream != null && (p!.stream!.getVideoTracks().isNotEmpty);
-          return _Tile(name: m.username, seed: m.avatarSeed, renderer: hasVideo ? p.renderer : null, mic: m.mic,
-              state: call.active ? (p?.state ?? 'connecting') : 'connected', width: null);
-        }),
-    ];
+    final c = context.colors;
+    final tiles = callTiles(party, width: null);
     if (tiles.isEmpty) return const SizedBox.shrink();
-    return GridView.count(
-      crossAxisCount: 2, childAspectRatio: 16 / 10, mainAxisSpacing: 6, crossAxisSpacing: 6,
-      padding: const EdgeInsets.symmetric(horizontal: 12), shrinkWrap: true,
-      children: tiles,
-    );
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      InkWell(
+        onTap: onToggle,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 10, 6),
+          child: Row(children: [
+            Text('Cameras · ${tiles.length}', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.boneDim, fontFeatures: tnum)),
+            const Spacer(),
+            Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 20, color: c.boneDim, semanticLabel: open ? 'Hide cameras' : 'Show cameras'),
+          ]),
+        ),
+      ),
+      if (open)
+        Flexible(
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            shrinkWrap: true,
+            itemCount: tiles.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 6),
+            itemBuilder: (_, i) => AspectRatio(aspectRatio: 16 / 9, child: tiles[i]),
+          ),
+        ),
+    ]);
+  }
+}
+
+// For members: whose player they follow, how close they are, and a button
+// to jump back to them.
+class FollowBar extends StatelessWidget {
+  const FollowBar({super.key, required this.party, required this.controller, this.compact = false});
+  final PartyController party;
+  final WatchController controller;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final lead = party.leader;
+    final target = controller.leaderTime;
+    final String state;
+    Color color = c.boneDim;
+    if (lead == null) {
+      state = 'The host and admins are away';
+    } else if (lead.at.isNotEmpty && party.myAt.isNotEmpty && lead.at != party.myAt) {
+      state = 'On ${displayEpisode(lead.at)}';
+      color = c.accent;
+    } else if (target == null || (controller.liveTime ?? 0) <= 0) {
+      state = 'Waiting for the players';
+    } else if (!lead.playing) {
+      state = 'Paused at ${clock(target)}';
+    } else {
+      final diff = (controller.estimatedTime - target).round();
+      state = diff.abs() <= 3 ? 'In sync' : '${diff.abs()}s ${diff > 0 ? 'ahead' : 'behind'}';
+      color = diff.abs() <= 3 ? c.completed : c.accent;
+    }
+    return Row(children: [
+      Icon(Icons.link_rounded, size: 18, color: c.boneDim),
+      const SizedBox(width: 8),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(lead == null ? 'Not following anyone' : 'Following ${lead.username}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+        Text(state, style: TextStyle(fontSize: 12.5, color: color, fontFeatures: tnum)),
+      ])),
+      if (controller.canResync)
+        compact
+            ? IconButton(onPressed: controller.resync, icon: const Icon(Icons.sync_rounded), tooltip: 'Resync me')
+            : OutlinedButton.icon(onPressed: controller.resync, icon: const Icon(Icons.sync_rounded, size: 18), label: const Text('Resync me')),
+    ]);
   }
 }
 
@@ -245,8 +326,10 @@ class _Tile extends StatelessWidget {
 
 // The Party tab: sync controls, people and the call.
 class PartyPanel extends StatefulWidget {
-  const PartyPanel({super.key, required this.party, required this.liveTime, required this.syncSpot, required this.serverLabel, required this.autoStarts, required this.canSeek, required this.onInvite, required this.onCatchUp});
+  const PartyPanel({super.key, required this.party, required this.liveTime, required this.syncSpot, required this.serverLabel, required this.autoStarts, required this.canSeek, required this.onInvite, required this.onCatchUp, this.controlled = false, this.follow});
   final PartyController party;
+  final bool controlled; // the page commands the player (BingeAPI)
+  final Widget? follow; // shown to members instead of the sync buttons
   final double? liveTime;
   final double? syncSpot; // where "Sync everyone to me" sends people
   final String serverLabel;
@@ -293,7 +376,10 @@ class _PartyPanelState extends State<PartyPanel> {
         .where((m) => m.userId != party.myId && m.playing && m.at == party.myAt && m.duration > 0)
         .map((m) => (m.username, m.time + m.age / 1000))
         .fold<(String, double)?>(null, (best, x) => best == null || x.$2 > best.$2 ? x : best);
-    final showCatchUp = widget.onCatchUp != null && party.cue == null && ahead != null && (ahead.$2 - (widget.liveTime ?? 0)).abs() > 15;
+    // Not while a cue is moving everyone, or while the party is paused.
+    final cue = party.cue;
+    final settled = cue == null || (!cue.isPause && DateTime.now().difference(cue.deadline) > const Duration(seconds: 45));
+    final showCatchUp = widget.onCatchUp != null && settled && ahead != null && (ahead.$2 - (widget.liveTime ?? 0)).abs() > 15;
 
     return ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
           if (showCatchUp)
@@ -306,16 +392,19 @@ class _PartyPanelState extends State<PartyPanel> {
                 FilledButton.icon(onPressed: () => widget.onCatchUp!(ahead.$2 + 4), icon: const Icon(Icons.fast_forward_rounded, size: 18), label: const Text('Catch up')),
               ]),
             ),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            FilledButton.icon(
-              onPressed: widget.syncSpot != null ? () => party.syncTo(widget.syncSpot!) : null,
-              icon: const Icon(Icons.sync_rounded, size: 18),
-              label: Text('Sync everyone to me${(widget.liveTime ?? 0) > 0 ? ' · ${clock(widget.liveTime!)}' : ''}'),
-            ),
-            OutlinedButton(onPressed: () => party.syncTo(0), child: const Text('Restart together')),
-          ]),
+          if (party.canControl)
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              FilledButton.icon(
+                onPressed: widget.syncSpot != null ? () => party.syncTo(widget.syncSpot!) : null,
+                icon: const Icon(Icons.sync_rounded, size: 18),
+                label: Text('Sync everyone to me${(widget.liveTime ?? 0) > 0 ? ' · ${clock(widget.liveTime!)}' : ''}'),
+              ),
+              OutlinedButton(onPressed: () => party.syncTo(0), child: const Text('Restart together')),
+            ])
+          else if (widget.follow != null)
+            widget.follow!,
           const SizedBox(height: 10),
-          SyncModeNote(autoStarts: widget.autoStarts, canSeek: widget.canSeek, serverLabel: widget.serverLabel),
+          SyncModeNote(autoStarts: widget.autoStarts, canSeek: widget.canSeek, serverLabel: widget.serverLabel, controlled: widget.controlled),
           const SizedBox(height: 14),
           Row(children: [
             Text('Here now · ${party.members.length}', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.boneDim, fontFeatures: tnum)),
@@ -332,12 +421,23 @@ class _PartyPanelState extends State<PartyPanel> {
                   Avatar(seed: m.avatarSeed, size: 34),
                   const SizedBox(width: 12),
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text.rich(TextSpan(children: [
-                      TextSpan(text: m.username, style: const TextStyle(fontWeight: FontWeight.w600)),
-                      if (isMe) TextSpan(text: ' (you)', style: TextStyle(color: c.boneDim)),
-                    ]), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    Row(children: [
+                      Flexible(child: Text.rich(TextSpan(children: [
+                        TextSpan(text: m.username, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        if (isMe) TextSpan(text: ' (you)', style: TextStyle(color: c.boneDim)),
+                      ]), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      if (m.userId == party.state?.hostId)
+                        Padding(padding: const EdgeInsets.only(left: 6), child: Icon(Icons.workspace_premium_rounded, size: 16, color: c.marquee, semanticLabel: 'host'))
+                      else if (party.isAdmin(m.userId))
+                        Padding(padding: const EdgeInsets.only(left: 6), child: Icon(Icons.shield_rounded, size: 15, color: c.completed, semanticLabel: 'admin')),
+                    ]),
                     Text(label, style: TextStyle(fontSize: 12.5, color: color, fontFeatures: tnum)),
                   ])),
+                  if (party.isHost && !isMe)
+                    TextButton(
+                      onPressed: () => party.setAdmin(m.userId, !party.isAdmin(m.userId)),
+                      child: Text(party.isAdmin(m.userId) ? 'Remove admin' : 'Make admin'),
+                    ),
                   if (m.callId.isNotEmpty) ...[
                     Icon(m.mic ? Icons.mic_none_rounded : Icons.mic_off_rounded, size: 18, color: m.mic ? c.boneDim : c.danger),
                     if (m.cam) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.videocam_outlined, size: 18, color: c.boneDim)),
@@ -483,25 +583,29 @@ class _DeviceSheetState extends State<_DeviceSheet> {
 
 // Whether this server syncs by itself, and what a sync will do.
 class SyncModeNote extends StatelessWidget {
-  const SyncModeNote({super.key, required this.autoStarts, required this.canSeek, required this.serverLabel, this.short = false});
+  const SyncModeNote({super.key, required this.autoStarts, required this.canSeek, required this.serverLabel, this.short = false, this.controlled = false});
   final bool autoStarts;
   final bool canSeek;
   final String serverLabel;
   final bool short;
+  final bool controlled; // the page plays, pauses and seeks the player itself
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final color = autoStarts ? c.completed : c.accent;
-    final text = short
-        ? (autoStarts ? 'Everyone starts by themselves.' : 'Everyone presses play at zero. VidLink, VidFast or VidNest sync automatically.')
+    final autoServer = sources.any((s) => s.autoStarts && s.label == serverLabel);
+    final text = controlled
+        ? (short ? 'Everyone stays on the same second.' : "Everyone stays on the same second: the host's play, pause and jumps apply to everyone instantly.")
+        : short
+        ? (autoStarts ? 'Everyone starts by themselves. Pause and play are shared.' : 'Everyone presses play at zero. $autoSyncList sync automatically.')
         : autoStarts
-            ? "Everyone's player jumps to the same spot and starts playing by itself after a short countdown. Nobody has to do anything."
-            : const {'VidLink', 'VidFast', 'VidNest'}.contains(serverLabel)
+            ? "Everyone's player jumps to the same spot and starts playing by itself after a short countdown. Pausing or resuming your player does the same for everyone."
+            : autoServer
                 ? "$serverLabel didn't start by itself on this phone last time, so here it's synced by hand: your player jumps to the spot and you press play when the countdown ends."
                 : canSeek
-                ? "$serverLabel can't be started from here: everyone's player jumps to the same spot, then each person presses play when the countdown ends. Switch to VidLink, VidFast or VidNest for automatic sync."
-                : "$serverLabel can't jump to a time or start by itself, so syncing restarts everyone from the beginning and each person presses play at zero. Switch to VidLink, VidFast or VidNest for automatic sync.";
+                ? "$serverLabel can't be started from here: everyone's player jumps to the same spot, then each person presses play when the countdown ends. Switch to $autoSyncList for automatic sync."
+                : "$serverLabel can't jump to a time or start by itself: after a sync, skip to the time shown and press play at zero. Switch to $autoSyncList for automatic sync.";
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
