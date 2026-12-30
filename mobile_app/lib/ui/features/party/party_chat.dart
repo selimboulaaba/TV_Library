@@ -65,15 +65,16 @@ List<_Row> _layout(List<PartyMessage> messages) {
 }
 
 // A photo picked or pasted, ready to send: shrunk if it's big, as a data URL.
+// The hosted API takes requests up to about 4.5 MB, base64 included.
 Future<Map<String, dynamic>> _preparePhoto(Uint8List bytes, String mime) async {
-  const maxSide = 1600;
-  const keepBytes = 2500 * 1024;
+  const maxSide = 1280;
+  const keepBytes = 2000 * 1024;
   final codec = await ui.instantiateImageCodec(bytes);
   final frame = await codec.getNextFrame();
   final w = frame.image.width, h = frame.image.height;
   frame.image.dispose();
   const sendable = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-  if (bytes.length <= keepBytes && max(w, h) <= maxSide * 1.5 && sendable.contains(mime)) {
+  if (bytes.length <= keepBytes && sendable.contains(mime)) {
     return {'data': 'data:$mime;base64,${base64Encode(bytes)}', 'w': w, 'h': h};
   }
   final scale = min(1.0, maxSide / max(w, h));
