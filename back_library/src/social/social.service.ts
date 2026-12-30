@@ -3,7 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Friendship } from './entities/friendship.entity';
 import { Activity } from './entities/activity.entity';
-import { Party, PartyMember } from './entities/party.entity';
+import { Party, PartyImage, PartyMember, PartyMessage, PartySignal } from './entities/party.entity';
 import { User } from '../tvs/entities/user.entity';
 import { Tv } from '../tvs/entities/tv.entity';
 import { TvsService } from '../tvs/tvs.service';
@@ -17,6 +17,11 @@ const oid = (id: string) => (Types.ObjectId.isValid(id) ? new Types.ObjectId(id)
 const WATCHING_NOW_MS = 3 * 60 * 1000;
 // A party member who hasn't checked in for this long has left.
 export const PRESENT_MS = 20 * 1000;
+// An empty party closes, but not straight away: the host needs a moment to
+// load it after creating it, and reloading the page leaves and rejoins.
+const NEW_PARTY_GRACE_MS = 60 * 1000;
+const RELOAD_GRACE_MS = 30 * 1000;
+const SWEEP_EVERY_MS = 60 * 1000;
 
 export const publicUser = (user: Pick<User, '_id' | 'username' | 'avatarSeed'>) =>
   ({ _id: user._id, username: user.username, avatarSeed: user.avatarSeed || user.username });
@@ -30,8 +35,67 @@ export class SocialService {
     @InjectModel('Tv') private readonly tvModel: Model<Tv>,
     @InjectModel('Party') private readonly partyModel: Model<Party>,
     @InjectModel('PartyMember') private readonly memberModel: Model<PartyMember>,
+    @InjectModel('PartyMessage') private readonly messageModel: Model<PartyMessage>,
+    @InjectModel('PartyImage') private readonly imageModel: Model<PartyImage>,
+    @InjectModel('PartySignal') private readonly signalModel: Model<PartySignal>,
     private readonly tvsService: TvsService,
   ) { }
+
+  private lastSweep = 0;
+
+  // Which of these parties (all of them without `ids`) still have someone in
+  // them. The empty ones are closed on the way: deleted with their chat, and
+  // their feed row says who came, or disappears if no one did.
+  async liveParties(ids?: Types.ObjectId[]) {
+    const live = new Set<string>();
+    if (ids && !ids.length) return live;
+    const parties = await this.partyModel.find(ids ? { _id: { $in: ids } } : {}).select('createdAt leftAt guests').lean();
+    if (!parties.length) return live;
+    const present = await this.memberModel.aggregate([
+      { $match: { partyId: { $in: parties.map(p => p._id) } } },
+      { $match: { $expr: { $lt: [{ $subtract: ['$$NOW', '$seenAt'] }, PRESENT_MS] } } },
+      { $group: { _id: '$partyId' } },
+    ]);
+    const here = new Set(present.map(p => String(p._id)));
+    const now = Date.now();
+    const dead = [];
+    for (const p of parties) {
+      const young = now - new Date(p.createdAt).getTime() < NEW_PARTY_GRACE_MS;
+      const reloading = p.leftAt && now - new Date(p.leftAt).getTime() < RELOAD_GRACE_MS;
+      if (here.has(String(p._id)) || young || reloading) live.add(String(p._id));
+      else dead.push(p);
+    }
+    if (dead.length) await this.closeParties(dead);
+    return live;
+  }
+
+  private async closeParties(parties: { _id: unknown; guests?: string[] }[]) {
+    const ids = parties.map(p => p._id);
+    await this.partyModel.deleteMany({ _id: { $in: ids } });
+    await Promise.all([
+      this.memberModel.deleteMany({ partyId: { $in: ids } }),
+      this.messageModel.deleteMany({ partyId: { $in: ids } }),
+      this.imageModel.deleteMany({ partyId: { $in: ids } }),
+      this.signalModel.deleteMany({ partyId: { $in: ids } }),
+      ...parties.map(p => (p.guests?.length
+        ? this.activityModel.updateMany({ kind: 'party', partyId: p._id }, { ended: true, guests: p.guests.slice(0, 10) }, { timestamps: false })
+        : this.activityModel.deleteMany({ kind: 'party', partyId: p._id }))),
+    ]).catch(() => { /* cleanup only */ });
+  }
+
+  // Closes every empty party, at most once a minute (called from the pulse).
+  private async sweep() {
+    if (Date.now() - this.lastSweep < SWEEP_EVERY_MS) return;
+    this.lastSweep = Date.now();
+    await this.liveParties().catch(() => { /* next time */ });
+  }
+
+  // Feed rows for parties say whether the party can still be joined.
+  private async markLive<T extends { kind: string; partyId?: unknown }>(items: T[]) {
+    const ids = items.filter(i => i.kind === 'party' && i.partyId).map(i => i.partyId as Types.ObjectId);
+    const live = await this.liveParties(ids);
+    return items.map(i => (i.kind === 'party' ? { ...i, live: Boolean(i.partyId && live.has(String(i.partyId))) } : i));
+  }
 
   async friendIds(userId: Types.ObjectId) {
     const rows = await this.friendshipModel
@@ -134,7 +198,7 @@ export class SocialService {
     if (!ids.length) return { items: [], friends: 0 };
     const query: any = { userId: { $in: ids } };
     if (before && !Number.isNaN(Date.parse(before))) query.updatedAt = { $lt: new Date(before) };
-    const items = await this.activityModel.find(query).sort({ updatedAt: -1 }).limit(30).lean();
+    const items = await this.markLive(await this.activityModel.find(query).sort({ updatedAt: -1 }).limit(30).lean());
     const users = await this.userModel.find({ _id: { $in: [...new Set(items.map(i => String(i.userId)))] } }).select('username avatarSeed');
     const byId = new Map(users.map(u => [String(u._id), publicUser(u)]));
     return {
@@ -155,7 +219,7 @@ export class SocialService {
       this.watchingNow([other]),
       this.activityModel.find({ userId: other }).sort({ updatedAt: -1 }).limit(12).lean(),
     ]);
-    return { success: true, user: { ...publicUser(user), createdAt: user.createdAt }, stats, now: now.get(friendId) || null, recent };
+    return { success: true, user: { ...publicUser(user), createdAt: user.createdAt }, stats, now: now.get(friendId) || null, recent: await this.markLive(recent) };
   }
 
   async library(userId: string, friendId: string, filter: FilterTvDto & { friendId?: string }) {
@@ -222,6 +286,7 @@ export class SocialService {
   async pulse(userId: string) {
     const me = oid(userId);
     if (!me) return { incoming: 0, invites: [], watching: [] };
+    await this.sweep();
     const ids = await this.friendIds(me);
     const [incoming, parties, now] = await Promise.all([
       this.friendshipModel.countDocuments({ recipient: me, status: 'pending' }),

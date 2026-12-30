@@ -17,8 +17,16 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../watch/watch_controller.dart';
 import '../watch/watch_widgets.dart';
+import 'party_chat.dart';
 import 'party_controller.dart';
 import 'party_widgets.dart';
+
+// What fullscreen shows beside the movie: nothing, the cameras, or the chat.
+const _views = [
+  (id: 'movie', label: 'Just the movie', icon: Icons.movie_outlined),
+  (id: 'cams', label: 'Cameras', icon: Icons.videocam_outlined),
+  (id: 'chat', label: 'Chat', icon: Icons.forum_outlined),
+];
 
 // A watch party: the player follows the party; the Party tab holds the
 // people, the call and the chat.
@@ -35,10 +43,13 @@ class _PartyScreenState extends State<PartyScreen> with WidgetsBindingObserver {
   late final PulseService _pulse = context.read<PulseService>();
   WatchController? _w;
   bool _invited = false;
-  // Fullscreen: show the call and chat beside the player (remembered).
-  late bool _side = context.read<SessionStore>().read('party.side') != '0';
+  // Fullscreen view (remembered): 'movie', 'cams' or 'chat'.
+  late String _view = () {
+    final saved = context.read<SessionStore>().read('party.view');
+    return _views.any((v) => v.id == saved) ? saved! : 'cams';
+  }();
   late bool _camsOpen = context.read<SessionStore>().read('party.cams') != '0';
-  // With the panel hidden: chat messages not seen yet, and the newest ones
+  // Without the chat on screen: messages not seen yet, and the newest ones
   // shown briefly over the player.
   int _readSeq = 0;
   int _lastSeq = -1;
@@ -51,12 +62,14 @@ class _PartyScreenState extends State<PartyScreen> with WidgetsBindingObserver {
 
   bool get _landscape => MediaQuery.orientationOf(context) == Orientation.landscape;
 
-  void _setSide(bool on) {
+  bool get _chatShown => _view == 'chat';
+
+  void _setView(String id) {
     setState(() {
-      _side = on;
-      if (on) _toasts.clear();
+      _view = id;
+      if (id == 'chat') _toasts.clear();
     });
-    context.read<SessionStore>().write('party.side', on ? '1' : '0');
+    context.read<SessionStore>().write('party.view', id);
   }
 
   @override
@@ -90,7 +103,7 @@ class _PartyScreenState extends State<PartyScreen> with WidgetsBindingObserver {
     final newest = chats.isEmpty ? 0 : chats.last.seq;
     if (_lastSeq < 0) {
       _readSeq = newest; // what was there on arrival counts as seen
-    } else if (mounted && _landscape && !_side) {
+    } else if (mounted && _landscape && !_chatShown) {
       for (final m in chats.where((m) => m.seq > _lastSeq && m.userId != _party.myId)) {
         setState(() => _toasts.add(m));
         Timer(const Duration(seconds: 5), () { if (mounted) setState(() => _toasts.remove(m)); });
@@ -153,62 +166,96 @@ class _PartyScreenState extends State<PartyScreen> with WidgetsBindingObserver {
     );
   }
 
-  double _panelWidth(BuildContext context) => min(360, MediaQuery.sizeOf(context).width * 0.45);
+  // Width of the panel beside the movie in fullscreen (none in the Movie view).
+  double _panelWidth(BuildContext context) {
+    final w = MediaQuery.sizeOf(context).width;
+    return switch (_view) { 'cams' => min(320, w * 0.36), 'chat' => min(360, w * 0.45), _ => 0 };
+  }
 
-  Widget _roundButton(IconData icon, String label, VoidCallback onTap) => IconButton.filledTonal(
+  Widget _roundButton(IconData icon, String label, VoidCallback? onTap, {bool on = false}) => IconButton.filledTonal(
         onPressed: onTap, icon: Icon(icon), tooltip: label,
-        style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
+        style: IconButton.styleFrom(
+          backgroundColor: on ? Colors.white : Colors.black54,
+          foregroundColor: on ? Colors.black : Colors.white,
+          disabledBackgroundColor: Colors.black38,
+          disabledForegroundColor: Colors.white38,
+        ),
       );
 
-  // Fullscreen side panel: title, sync, faces, call controls, then the chat.
-  Widget _sidePanel(BuildContext context, WatchController w) {
+  // Fullscreen controls over the movie: pick the view, sync, leave fullscreen.
+  Widget _toolbar(WatchController w, int unread) {
+    final canSync = _party.canControl ? (w.source.tracks && w.syncSpot != null) : w.canResync;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      for (final v in _views) ...[
+        Badge(
+          isLabelVisible: v.id == 'chat' && unread > 0,
+          label: Text('$unread'),
+          child: _roundButton(v.icon, v.id == 'chat' && unread > 0 ? '${v.label}, $unread new' : v.label, () => _setView(v.id), on: _view == v.id),
+        ),
+        const SizedBox(height: 8),
+      ],
+      const SizedBox(height: 6),
+      _party.canControl
+          ? _roundButton(Icons.sync_rounded, 'Sync everyone to me', canSync ? () => _party.syncTo(w.syncSpot!) : null)
+          : _roundButton(Icons.my_location_rounded, 'Resync me', canSync ? w.resync : null),
+      const SizedBox(height: 8),
+      _roundButton(Icons.fullscreen_exit_rounded, 'Exit fullscreen', exitFullscreen),
+    ]);
+  }
+
+  // Cameras view: everyone's face, as big as the panel allows, and the call controls.
+  Widget _camsPanel(BuildContext context) {
     final c = context.colors;
-    final cur = w.current;
+    final tiles = callTiles(_party, width: null);
+    return ColoredBox(
+      color: Colors.black,
+      child: SafeArea(
+        left: false,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(
+            child: tiles.isEmpty
+                ? Center(child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text("No one's on camera yet. Join the call to watch each other's reactions.", textAlign: TextAlign.center, style: TextStyle(color: c.onScrim.withValues(alpha: 0.7))),
+                  ))
+                : Center(
+                    child: GridView.count(
+                      shrinkWrap: true,
+                      crossAxisCount: tiles.length > 3 ? 2 : 1,
+                      childAspectRatio: 16 / 9,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                      padding: const EdgeInsets.all(10),
+                      children: tiles,
+                    ),
+                  ),
+          ),
+          Container(
+            margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            decoration: BoxDecoration(color: c.ink, borderRadius: BorderRadius.circular(16)),
+            child: CallControlsBar(party: _party),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  // Chat view: the faces (folded away if you like), call controls, then the chat.
+  Widget _chatPanel(BuildContext context) {
+    final c = context.colors;
     final height = MediaQuery.sizeOf(context).height;
     return ColoredBox(
       color: c.ink,
       child: SafeArea(
         left: false,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 4, 4, 0),
-            child: Row(children: [
-              Expanded(child: Text(
-                '${w.title}${cur != null ? ' · ${formatEpisode(cur)}' : ''}',
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700),
-              )),
-              IconButton(onPressed: () => _setSide(false), icon: const Icon(Icons.keyboard_double_arrow_right_rounded), tooltip: 'Hide call and chat'),
-              IconButton(onPressed: exitFullscreen, icon: const Icon(Icons.fullscreen_exit_rounded), tooltip: 'Exit fullscreen'),
-            ]),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: _party.canControl
-                ? Row(children: [
-                    Expanded(child: FilledButton(
-                      style: FilledButton.styleFrom(minimumSize: const Size(0, 38), padding: const EdgeInsets.symmetric(horizontal: 8)),
-                      onPressed: w.source.tracks && w.syncSpot != null ? () => _party.syncTo(w.syncSpot!) : null,
-                      child: const Text('Sync to me', overflow: TextOverflow.ellipsis),
-                    )),
-                    const SizedBox(width: 6),
-                    Expanded(child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(minimumSize: const Size(0, 38), padding: const EdgeInsets.symmetric(horizontal: 8)),
-                      onPressed: () => _party.syncTo(0),
-                      child: const Text('Restart together', overflow: TextOverflow.ellipsis),
-                    )),
-                  ])
-                : FollowBar(party: _party, controller: w, compact: true),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-            child: SyncModeNote(autoStarts: w.autoStartsHere, canSeek: w.source.resumes, serverLabel: w.source.label, short: true, controlled: w.source.control),
-          ),
           ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: height * 0.45),
+            constraints: BoxConstraints(maxHeight: height * 0.4),
             child: CallColumn(party: _party, open: _camsOpen, onToggle: () => _setCams(!_camsOpen)),
           ),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), child: CallControlsBar(party: _party)),
-          const Divider(),
+          const Divider(height: 1),
           Expanded(child: ChatPanel(party: _party)),
         ]),
       ),
@@ -230,8 +277,8 @@ class _PartyScreenState extends State<PartyScreen> with WidgetsBindingObserver {
     final c = context.colors;
     final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
     final cur = w.current;
-    // Chat counts as read while the side panel shows it.
-    if (landscape && _side && _lastSeq > _readSeq) _readSeq = _lastSeq;
+    // Chat counts as read while the Chat view shows it.
+    if (landscape && _chatShown && _lastSeq > _readSeq) _readSeq = _lastSeq;
     final unread = _party.messages.where((m) => m.kind == 'chat' && m.seq > _readSeq && m.userId != _party.myId).length;
     final subtitle = w.isSeries && cur != null ? '${formatEpisode(cur)}${w.nameOf(cur) != null ? ' · ${w.nameOf(cur)}' : ''}' : 'Watch party';
     final tabs = [const Tab(text: 'Party'), ChatTabLabel(party: _party, index: 1), if (w.isSeries) const Tab(text: 'Episodes'), const Tab(text: 'Server')];
@@ -268,11 +315,11 @@ class _PartyScreenState extends State<PartyScreen> with WidgetsBindingObserver {
             PlayerFrame(
               controller: w,
               landscape: landscape,
-              width: landscape && _side ? MediaQuery.sizeOf(context).width - _panelWidth(context) : null,
+              width: landscape && _view != 'movie' ? MediaQuery.sizeOf(context).width - _panelWidth(context) : null,
               exitButton: false,
               overlay: Stack(fit: StackFit.expand, children: [
                 CountdownOverlay(cue: _party.cue, resumes: w.source.resumes || w.source.control, autoStarts: w.autoStartsHere, needsPress: w.needsPress, lostSpot: w.lostSpot),
-                if (landscape && !_side && _toasts.isNotEmpty)
+                if (landscape && !_chatShown && _toasts.isNotEmpty)
                   Positioned(
                     left: 12, bottom: 16,
                     child: SafeArea(
@@ -288,7 +335,7 @@ class _PartyScreenState extends State<PartyScreen> with WidgetsBindingObserver {
                                 decoration: BoxDecoration(color: c.scrim.withValues(alpha: 0.82), borderRadius: BorderRadius.circular(12)),
                                 child: Text.rich(TextSpan(children: [
                                   TextSpan(text: '${m.username}  ', style: TextStyle(fontWeight: FontWeight.w700, color: c.marquee)),
-                                  TextSpan(text: m.text, style: TextStyle(color: c.onScrim)),
+                                  TextSpan(text: m.text.isNotEmpty ? m.text : '📷 Photo', style: TextStyle(color: c.onScrim)),
                                 ]), maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5)),
                               ),
                           ]),
@@ -296,25 +343,19 @@ class _PartyScreenState extends State<PartyScreen> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
-                if (landscape && !_side)
+                if (landscape)
                   Positioned(
                     right: 10, top: 0, bottom: 0,
                     child: SafeArea(
                       left: false,
-                      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        Badge(
-                          isLabelVisible: unread > 0,
-                          label: Text('$unread'),
-                          child: _roundButton(Icons.forum_rounded, unread > 0 ? 'Show call and chat, $unread new' : 'Show call and chat', () => _setSide(true)),
-                        ),
-                        const SizedBox(height: 10),
-                        _roundButton(Icons.fullscreen_exit_rounded, 'Exit fullscreen', exitFullscreen),
-                      ]),
+                      right: _view == 'movie',
+                      child: Center(child: SingleChildScrollView(child: _toolbar(w, unread))),
                     ),
                   ),
               ]),
             ),
-            if (landscape && _side) SizedBox(width: _panelWidth(context), child: _sidePanel(context, w)),
+            if (landscape && _view == 'cams') SizedBox(width: _panelWidth(context), child: _camsPanel(context)),
+            if (landscape && _view == 'chat') SizedBox(width: _panelWidth(context), child: _chatPanel(context)),
             if (!landscape) ...[
               CallStrip(party: _party),
               SpotLine(controller: w),

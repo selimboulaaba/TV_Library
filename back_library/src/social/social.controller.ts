@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, NotFoundException, Param, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { SocialService } from './social.service';
 import { PartyService, MemberState } from './party.service';
 import { FilterTvDto } from '../tvs/dto/filter-tv.dto';
@@ -70,8 +71,8 @@ export class PartyController {
   }
 
   @Post(':id/sync')
-  sync(@Param('id') id: string, @Body() body: { userId: string; state?: MemberState; after?: number; join?: boolean }) {
-    return this.parties.sync(id, body.userId, body.state, body.after, Boolean(body.join));
+  sync(@Param('id') id: string, @Body() body: { userId: string; state?: MemberState; after?: number; join?: boolean; likesAfter?: number }) {
+    return this.parties.sync(id, body.userId, body.state, body.after, Boolean(body.join), body.likesAfter);
   }
 
   @Post(':id/control')
@@ -85,8 +86,23 @@ export class PartyController {
   }
 
   @Post(':id/message')
-  message(@Param('id') id: string, @Body() body: { userId: string; text: string }) {
-    return this.parties.message(id, body.userId, body.text);
+  message(@Param('id') id: string, @Body() body: { userId: string; text: string; image?: { data: string; w: number; h: number } }) {
+    return this.parties.message(id, body.userId, body.text, body.image);
+  }
+
+  @Post(':id/like')
+  like(@Param('id') id: string, @Body() body: { userId: string; seq: number; like: boolean }) {
+    return this.parties.like(id, body.userId, body.seq, body.like !== false);
+  }
+
+  // A chat photo. Ids can't be guessed and photos never change, so it caches for good.
+  @Get('images/:imageId')
+  async image(@Param('imageId') imageId: string, @Res() res: Response) {
+    const img = await this.parties.image(imageId);
+    if (!img) throw new NotFoundException();
+    const data = img.data as unknown as { buffer?: Buffer } | Buffer;
+    res.set({ 'Content-Type': img.mime, 'Cache-Control': 'private, max-age=604800, immutable' });
+    res.send(Buffer.isBuffer(data) ? data : Buffer.from((data as { buffer: Buffer }).buffer));
   }
 
   @Post(':id/signal')

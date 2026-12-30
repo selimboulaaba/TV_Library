@@ -46,6 +46,8 @@ class PartyController extends ChangeNotifier with WidgetsBindingObserver {
   DateTime _advancedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   int _after = 0;
+  int _likesAfter = 0;
+  final _myLikes = <int, ({bool like, DateTime at})>{}; // likes sent from here, until the server has them
   bool _join = true;
   bool _alive = true;
   bool _foreground = true;
@@ -91,6 +93,7 @@ class PartyController extends ChangeNotifier with WidgetsBindingObserver {
       final res = await _social.syncParty(partyId, {
         'join': _join,
         'after': _after,
+        'likesAfter': _likesAfter,
         'state': {'time': _time, 'duration': _duration, 'at': _at, 'playing': playing, 'callId': call.callId, 'mic': call.mic, 'cam': call.cam},
       });
       if (!_alive) return;
@@ -142,6 +145,20 @@ class PartyController extends ChangeNotifier with WidgetsBindingObserver {
         final known = {for (final m in messages) m.seq};
         messages.addAll(fresh.where((m) => !known.contains(m.seq)));
         if (messages.length > 200) messages.removeRange(0, messages.length - 200);
+      }
+      // Likes that changed since last time. A like just sent from here stays
+      // as it was left for a few seconds, until the server has it.
+      _myLikes.removeWhere((_, v) => DateTime.now().difference(v.at) > const Duration(seconds: 5));
+      for (final raw in (res['likes'] as List? ?? [])) {
+        final l = Map<String, dynamic>.from(raw);
+        final seq = (l['seq'] as num?)?.toInt() ?? -1;
+        final rev = (l['rev'] as num?)?.toInt() ?? 0;
+        if (rev > _likesAfter) _likesAfter = rev;
+        final msg = messages.where((m) => m.seq == seq).firstOrNull;
+        if (msg == null) continue;
+        final mine = _myLikes[seq];
+        final likes = [for (final u in (l['likes'] as List? ?? [])) '$u'].where((u) => mine == null || u != myId).toList();
+        msg.likes = [...likes, if (mine?.like == true) myId];
       }
       call.update(members);
       for (final s in res['signals'] as List) {
@@ -260,15 +277,41 @@ class PartyController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<bool> say(String text) async {
+  // Send a message, a photo ({data, w, h}) or both. Null when it worked,
+  // else what to tell the user.
+  Future<String?> say(String text, {Map<String, dynamic>? image}) async {
     try {
-      final ok = await _social.sayInParty(partyId, text);
-      if (ok) _schedule(const Duration(milliseconds: 50));
-      return ok;
+      final failure = await _social.sayInParty(partyId, text, image: image);
+      if (failure == null) _schedule(const Duration(milliseconds: 50));
+      return failure == null ? null : (failure.isNotEmpty ? failure : "Your message didn't send.");
     } catch (_) {
-      return false;
+      return "Your message didn't send.";
     }
   }
+
+  // Like a message (double tap), or take the like back. Shows at once.
+  Future<void> like(int seq, bool on) async {
+    final msg = messages.where((m) => m.seq == seq).firstOrNull;
+    if (msg == null) return;
+    void apply(bool yes) {
+      msg.likes = [...msg.likes.where((u) => u != myId), if (yes) myId];
+      _notify();
+    }
+    _myLikes[seq] = (like: on, at: DateTime.now());
+    apply(on);
+    bool ok;
+    try {
+      ok = await _social.likeMessage(partyId, seq, on);
+    } catch (_) {
+      ok = false;
+    }
+    if (!ok) {
+      _myLikes.remove(seq);
+      apply(!on);
+    }
+  }
+
+  String imageUrl(String imageId) => _social.imageUrl(imageId);
 
   // Pick a microphone or camera (empty: system default) and remember it.
   Future<void> chooseDevice(String kind, String id) async {

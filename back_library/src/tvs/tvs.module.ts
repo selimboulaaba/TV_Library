@@ -6,7 +6,7 @@ import { tvSchema } from './entities/tv.entity';
 import { userSchema } from './entities/user.entity';
 import { friendshipSchema } from '../social/entities/friendship.entity';
 import { activitySchema } from '../social/entities/activity.entity';
-import { partyMemberSchema, partyMessageSchema, partySchema, partySignalSchema } from '../social/entities/party.entity';
+import { partyImageSchema, partyMemberSchema, partyMessageSchema, partySchema, partySignalSchema } from '../social/entities/party.entity';
 import { ActivityService } from '../social/activity.service';
 import { SocialService } from '../social/social.service';
 import { PartyService } from '../social/party.service';
@@ -22,6 +22,7 @@ import { PartyController, SocialController } from '../social/social.controller';
     { name: 'PartyMember', schema: partyMemberSchema },
     { name: 'PartyMessage', schema: partyMessageSchema },
     { name: 'PartySignal', schema: partySignalSchema },
+    { name: 'PartyImage', schema: partyImageSchema },
   ])],
   controllers: [TvsController, SocialController, PartyController],
   providers: [TvsService, ActivityService, SocialService, PartyService],

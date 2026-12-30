@@ -30,6 +30,9 @@ export const partySchema = new mongoose.Schema({
     // Members the host lets run the party too (sync, pause, server, episode).
     admins: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     seq: { type: Number, default: 0 }, // last chat message number
+    likesRev: { type: Number, default: 0 }, // bumped on every like, so heartbeats pick up changed likes
+    guests: { type: [String], default: [] }, // usernames of everyone but the host who joined
+    leftAt: { type: Date, required: false, default: null }, // last time someone left (a reload leaves and rejoins)
     expiresAt: { type: Date, required: true },
 }, { timestamps: true });
 
@@ -62,12 +65,29 @@ export const partyMessageSchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: false, default: null },
     username: { type: String, default: '' },
     kind: { type: String, enum: ['chat', 'system'], default: 'chat' },
-    text: { type: String, required: true },
+    text: { type: String, default: '' },
+    // A photo sent with the message; its bytes live in PartyImage.
+    image: { type: new mongoose.Schema({ id: String, w: Number, h: Number }, { _id: false }), required: false, default: null },
+    likes: { type: [String], default: [] }, // user ids
+    likesRev: { type: Number, default: 0 },  // the party's likesRev when these likes last changed
     createdAt: { type: Date, default: Date.now },
 });
 
 partyMessageSchema.index({ partyId: 1, seq: 1 });
+partyMessageSchema.index({ partyId: 1, likesRev: 1 });
 partyMessageSchema.index({ createdAt: 1 }, { expireAfterSeconds: 7 * 24 * 3600 });
+
+// Photos sent in the chat, served by GET /parties/images/:id so heartbeats
+// stay small.
+export const partyImageSchema = new mongoose.Schema({
+    partyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Party', required: true },
+    mime: { type: String, required: true },
+    data: { type: Buffer, required: true },
+    createdAt: { type: Date, default: Date.now },
+});
+
+partyImageSchema.index({ partyId: 1 });
+partyImageSchema.index({ createdAt: 1 }, { expireAfterSeconds: 7 * 24 * 3600 });
 
 // WebRTC offers and answers between two call sessions, picked up (and
 // deleted) by the recipient's next heartbeat.
@@ -107,6 +127,9 @@ export interface Party extends Document {
     invited: mongoose.Types.ObjectId[];
     admins: mongoose.Types.ObjectId[];
     seq: number;
+    likesRev: number;
+    guests: string[];
+    leftAt?: Date | null;
     expiresAt: Date;
     createdAt?: Date;
     updatedAt?: Date;
@@ -134,6 +157,16 @@ export interface PartyMessage extends Document {
     username: string;
     kind: 'chat' | 'system';
     text: string;
+    image?: { id: string; w: number; h: number } | null;
+    likes: string[];
+    likesRev: number;
+    createdAt: Date;
+}
+
+export interface PartyImage extends Document {
+    partyId: mongoose.Types.ObjectId;
+    mime: string;
+    data: Buffer;
     createdAt: Date;
 }
 

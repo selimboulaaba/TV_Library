@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
-import { FiMic, FiMicOff, FiVideo, FiVideoOff, FiPhoneOff, FiSend, FiUserPlus, FiRefreshCw, FiSettings, FiZap, FiPlay, FiStar, FiShield, FiShieldOff, FiCrosshair } from 'react-icons/fi'
+import { useEffect, useState } from 'react'
+import { FiMic, FiMicOff, FiVideo, FiVideoOff, FiPhoneOff, FiUserPlus, FiRefreshCw, FiSettings, FiZap, FiPlay, FiStar, FiShield, FiShieldOff, FiCrosshair } from 'react-icons/fi'
 import Avatar from '../ui/Avatar'
 import Button, { IconButton } from '../ui/Button'
 import Select from '../ui/Select'
-import TextField from '../ui/TextField'
+import Chat from './Chat'
 import { clock, displayEpisode } from '../../lib/format'
 import { getDevicePref, listDevices } from '../../lib/call'
 import { AUTO_SYNC_LIST } from '../../lib/sources'
+
+export { Chat }
 
 // Where someone's player is compared with yours: "in sync", "4s ahead",
 // "paused", or the episode they're on if it isn't yours.
@@ -138,65 +140,6 @@ export function CallControls({ party }) {
             )}
             {settings && <DeviceSettings party={party} />}
             {call.error && <p className="mt-2 text-[13px] text-accent">{call.error}</p>}
-        </section>
-    )
-}
-
-export function Chat({ party }) {
-    const { messages, myId } = party
-    const [text, setText] = useState('')
-    const [sending, setSending] = useState(false)
-    const listRef = useRef(null)
-    const stick = useRef(true)
-
-    // Follow new messages unless you've scrolled up to read.
-    useEffect(() => {
-        const el = listRef.current
-        if (el && stick.current) el.scrollTop = el.scrollHeight
-    }, [messages.length])
-
-    const submit = async (e) => {
-        e.preventDefault()
-        const value = text.trim()
-        if (!value || sending) return
-        setSending(true)
-        stick.current = true
-        if (await party.say(value)) setText('')
-        setSending(false)
-    }
-
-    return (
-        <section aria-label="Chat" className="flex flex-col min-h-0 flex-1">
-            <ol
-                ref={listRef}
-                onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}
-                className="flex-1 min-h-[180px] overflow-y-auto py-2 flex flex-col gap-2"
-                aria-live="polite"
-            >
-                {messages.length === 0 && <li className="m-auto text-[13px] text-bone-dim">Say hi. Messages stay with this party.</li>}
-                {messages.map(m => m.kind === 'system'
-                    ? <li key={m.seq} className="text-center text-[12px] text-bone-dim">{m.text}</li>
-                    : (
-                        <li key={m.seq} className={'max-w-[85%] ' + (String(m.userId) === String(myId) ? 'self-end text-right' : 'self-start')}>
-                            {String(m.userId) !== String(myId) && <span className="block text-[12px] font-medium text-bone-muted mb-0.5">{m.username}</span>}
-                            <span className={'inline-block text-left rounded-2xl px-3 py-2 text-[14px] leading-snug break-words ' + (String(m.userId) === String(myId) ? 'bg-marquee text-marquee-ink' : 'bg-veil/[0.08] text-bone')}>{m.text}</span>
-                        </li>
-                    ))}
-            </ol>
-            <form onSubmit={submit} className="flex items-center gap-2 pt-2">
-                <TextField
-                    label="Message"
-                    hideLabel
-                    size="sm"
-                    value={text}
-                    onChange={(e) => setText(e.target.value)}
-                    maxLength={500}
-                    autoComplete="off"
-                    placeholder="Message"
-                    className="flex-1"
-                />
-                <IconButton type="submit" icon={FiSend} label="Send" variant="primary" disabled={!text.trim() || sending} />
-            </form>
         </section>
     )
 }

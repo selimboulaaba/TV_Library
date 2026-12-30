@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { controlParty, inviteToParty, leaveParty, leavePartyOnExit, sendPartyMessage, sendPartySignal, setPartyAdmin, syncParty } from './social'
+import { controlParty, inviteToParty, leaveParty, leavePartyOnExit, likePartyMessage, sendPartyMessage, sendPartySignal, setPartyAdmin, syncParty } from './social'
 import { getUserId } from './auth'
 import { notifyError } from './notify'
 import { PartyCall } from './call'
@@ -23,6 +23,8 @@ export function useParty(partyId) {
 
     const local = useRef({ time: 0, duration: 0, at: '', lastTime: -1, advancedAt: 0 })
     const after = useRef(0)
+    const likesAfter = useRef(0)
+    const myLikes = useRef(new Map()) // seq → { like, at }: a like sent from here, until the server has it
     const join = useRef(true)
     const seenCues = useRef(new Map())
     const pending = useRef(null) // optimistic party changes, kept until the server agrees
@@ -52,6 +54,7 @@ export function useParty(partyId) {
                 const res = await syncParty(partyId, {
                     join: join.current,
                     after: after.current,
+                    likesAfter: likesAfter.current,
                     state: { time: l.time, duration: l.duration, at: l.at, playing, callId: c.callId, mic: c.mic, cam: c.cam },
                 }, controller.signal)
                 if (!alive) return
@@ -84,6 +87,21 @@ export function useParty(partyId) {
                         return [...list, ...res.messages.filter(m => !known.has(m.seq))].slice(-200)
                     })
                 }
+                // Likes that changed since last time. A like you just sent stays
+                // as you left it for a few seconds, until the server has it.
+                for (const [seq, mine] of myLikes.current) {
+                    if (Date.now() - mine.at > 5000) myLikes.current.delete(seq)
+                }
+                if (res.likes?.length) {
+                    likesAfter.current = Math.max(likesAfter.current, ...res.likes.map(l => l.rev || 0))
+                    const id = String(myId)
+                    const changed = new Map(res.likes.map(l => {
+                        const mine = myLikes.current.get(l.seq)
+                        const likes = l.likes.map(String).filter(x => !mine || x !== id)
+                        return [l.seq, mine?.like ? [...likes, id] : likes]
+                    }))
+                    setMessages(list => list.map(m => (changed.has(m.seq) ? { ...m, likes: changed.get(m.seq) } : m)))
+                }
                 c.update(res.members)
                 for (const s of res.signals) await c.signal(s).catch(() => {})
                 setStatus('live')
@@ -112,7 +130,7 @@ export function useParty(partyId) {
             callRef.current.stop()
             leaveParty(partyId).catch(() => {})
         }
-    }, [partyId])
+    }, [partyId]) // eslint-disable-line react-hooks/exhaustive-deps
 
     // Called by the player page whenever the embedded player reports its time.
     // `paused`: the player said it paused, so it stops counting as playing now
@@ -160,10 +178,23 @@ export function useParty(partyId) {
         pauseAll: (position) => sendCue(position, 'pause', "Couldn't pause for everyone."),
         resumeAll: (position) => sendCue(position, 'resume', "Couldn't resume for everyone."),
         isPaused,
-        say: async (text) => {
-            const res = await sendPartyMessage(partyId, text).catch(() => null)
-            if (!res?.success) { notifyError("Your message didn't send."); return false }
+        say: async (text, image) => {
+            const res = await sendPartyMessage(partyId, text, image).catch(() => null)
+            if (!res?.success) { notifyError(res?.message || "Your message didn't send."); return false }
             return true
+        },
+        // Like a message, or take the like back. Shows at once; undone if it fails.
+        like: async (seq, on) => {
+            const id = String(myId)
+            const apply = (yes) => setMessages(list => list.map(m => {
+                if (m.seq !== seq) return m
+                const likes = (m.likes || []).map(String).filter(x => x !== id)
+                return { ...m, likes: yes ? [...likes, id] : likes }
+            }))
+            myLikes.current.set(seq, { like: on, at: Date.now() })
+            apply(on)
+            const res = await likePartyMessage(partyId, seq, on).catch(() => null)
+            if (!res?.success) { myLikes.current.delete(seq); apply(!on) }
         },
         // The host lets a member run the party too, or takes it back.
         setAdmin: async (memberId, admin) => {
@@ -180,7 +211,7 @@ export function useParty(partyId) {
         setMic: (on) => callRef.current.setMic(on),
         setCam: (on) => callRef.current.setCam(on),
         pickDevice: (kind, deviceId) => callRef.current.switchDevice(kind, deviceId),
-    }), [change, sendCue, isPaused, partyId])
+    }), [change, sendCue, isPaused, partyId, myId])
 
     // Who runs the party: the host and the admins they picked. Everyone else
     // follows the leader: the host when here, else the first admin here.

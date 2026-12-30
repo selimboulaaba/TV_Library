@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { randomBytes } from 'crypto';
-import { Party, PartyMember, PartyMessage, PartySignal } from './entities/party.entity';
+import { Party, PartyImage, PartyMember, PartyMessage, PartySignal } from './entities/party.entity';
 import { User } from '../tvs/entities/user.entity';
 import { TvType } from '../tvs/entities/tv.type.enum';
 import { ActivityService } from './activity.service';
@@ -22,6 +22,9 @@ const num = (v: unknown, max: number) => {
 // Values written through an update pipeline: $literal stops a name such as
 // "$bob" from being read as a field path.
 const lit = (v: unknown) => ({ $literal: v });
+// Photos arrive as data URLs, already shrunk by the app.
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 
 export interface MemberState {
   time?: number;
@@ -40,15 +43,16 @@ export class PartyService {
     @InjectModel('PartyMember') private readonly memberModel: Model<PartyMember>,
     @InjectModel('PartyMessage') private readonly messageModel: Model<PartyMessage>,
     @InjectModel('PartySignal') private readonly signalModel: Model<PartySignal>,
+    @InjectModel('PartyImage') private readonly imageModel: Model<PartyImage>,
     @InjectModel('User') private readonly userModel: Model<User>,
     private readonly social: SocialService,
     private readonly activity: ActivityService,
   ) { }
 
-  private async say(partyId: Types.ObjectId, text: string, user?: { _id: unknown; username: string } | null, kind: 'chat' | 'system' = 'system') {
+  private async say(partyId: Types.ObjectId, text: string, user?: { _id: unknown; username: string } | null, kind: 'chat' | 'system' = 'system', image: { id: string; w: number; h: number } | null = null) {
     const party = await this.partyModel.findByIdAndUpdate(partyId, { $inc: { seq: 1 } }, { new: true, timestamps: false }).select('seq');
     if (!party) return null;
-    return this.messageModel.create({ partyId, seq: party.seq, userId: user?._id || null, username: user?.username || '', kind, text });
+    return this.messageModel.create({ partyId, seq: party.seq, userId: user?._id || null, username: user?.username || '', kind, text, image });
   }
 
   // The host, anyone invited, and the host's friends may join.
@@ -97,9 +101,10 @@ export class PartyService {
 
   // Heartbeat, about once a second per person: stores where your player is
   // and whether you're in the call, and returns the party, who's here, new
-  // chat since message `after`, and any call offers/answers addressed to you.
+  // chat since message `after`, likes that changed since `likesAfter`, and
+  // any call offers/answers addressed to you.
   // `join` is sent on the first heartbeat; later ones only touch an existing row.
-  async sync(partyId: string, userId: string, state: MemberState = {}, after = 0, join = false) {
+  async sync(partyId: string, userId: string, state: MemberState = {}, after = 0, join = false, likesAfter = 0) {
     const id = oid(partyId), me = oid(userId);
     if (!id || !me) return { success: false, gone: true };
 
@@ -117,6 +122,8 @@ export class PartyService {
     if (join) {
       const party = await this.partyModel.findById(id);
       if (!party) return { success: false, gone: true };
+      // Everyone left a while ago: the party is over, even if the link is still around.
+      if (!(await this.social.liveParties([id])).has(String(id))) return { success: false, gone: true };
       if (!(await this.mayJoin(party, me))) return { success: false, forbidden: true, message: 'Only friends of the host can join this party' };
       const user = await this.userModel.findById(me).select('username avatarSeed');
       if (!user) return { success: false, forbidden: true };
@@ -125,7 +132,10 @@ export class PartyService {
         [{ $set: { ...fields, username: lit(user.username), avatarSeed: lit(user.avatarSeed || user.username) } }],
         { upsert: true },
       );
-      if (res.upsertedCount) await this.say(id, `${user.username} joined`);
+      if (res.upsertedCount) {
+        if (!party.hostId.equals(me)) await this.partyModel.updateOne({ _id: id }, { $addToSet: { guests: user.username } }, { timestamps: false });
+        await this.say(id, `${user.username} joined`);
+      }
     } else {
       const res = await this.memberModel.updateOne({ partyId: id, userId: me }, [{ $set: fields }]);
       if (!res.matchedCount) return { success: false, rejoin: true };
@@ -137,7 +147,7 @@ export class PartyService {
         // Milliseconds until the countdown ends, by the database clock, so a
         // computer whose clock is off still counts down with everyone else.
         { $addFields: { cueIn: { $cond: [{ $ifNull: ['$cue.at', false] }, { $subtract: ['$cue.at', '$$NOW'] }, null] } } },
-        { $project: { invited: 0, expiresAt: 0, __v: 0 } },
+        { $project: { invited: 0, expiresAt: 0, guests: 0, leftAt: 0, __v: 0 } },
       ]),
       this.memberModel.aggregate([
         { $match: { partyId: id } },
@@ -150,11 +160,15 @@ export class PartyService {
     if (!party) return { success: false, gone: true };
 
     const since = Number(after) || 0;
-    const [messages, signals] = await Promise.all([
+    const likesSince = Number(likesAfter) || 0;
+    const [messages, signals, liked] = await Promise.all([
       party.seq > since
-        ? this.messageModel.find({ partyId: id, seq: { $gt: since, $gte: party.seq - 60 } }).sort({ seq: 1 }).lean()
+        ? this.messageModel.find({ partyId: id, seq: { $gt: since, $gte: party.seq - 60 } }).sort({ seq: 1 }).select('-likesRev -__v').lean()
         : [],
       state.callId ? this.signalModel.find({ partyId: id, to: String(me), toCall: state.callId }).lean() : [],
+      (party.likesRev || 0) > likesSince
+        ? this.messageModel.find({ partyId: id, likesRev: { $gt: likesSince } }).select('seq likes likesRev').lean()
+        : [],
     ]);
     if (signals.length) await this.signalModel.deleteMany({ _id: { $in: signals.map(s => s._id) } });
 
@@ -163,6 +177,7 @@ export class PartyService {
       party,
       members,
       messages,
+      likes: liked.map(m => ({ seq: m.seq, likes: m.likes, rev: m.likesRev })),
       signals: signals.map(s => ({ from: s.from, fromCall: s.fromCall, kind: s.kind, sdp: s.sdp })),
     };
   }
@@ -224,14 +239,47 @@ export class PartyService {
     return { success: true };
   }
 
-  async message(partyId: string, userId: string, text: string) {
+  // A chat message: text, a photo (a data URL with its size), or both.
+  async message(partyId: string, userId: string, text: string, image?: { data?: string; w?: number; h?: number } | null) {
     const id = oid(partyId), me = oid(userId);
     const clean = String(text || '').trim().slice(0, 500);
-    if (!clean) return { success: false };
+    let photo: { mime: string; data: Buffer; w: number; h: number } | null = null;
+    if (image?.data) {
+      const match = /^data:([\w/+.-]+);base64,(.+)$/s.exec(String(image.data));
+      if (!match || !IMAGE_TYPES.includes(match[1])) return { success: false, message: 'Only photos can be sent' };
+      const data = Buffer.from(match[2], 'base64');
+      if (!data.length || data.length > MAX_IMAGE_BYTES) return { success: false, message: 'That photo is too big' };
+      photo = { mime: match[1], data, w: Math.round(num(image.w, 10000)) || 1, h: Math.round(num(image.h, 10000)) || 1 };
+    }
+    if (!clean && !photo) return { success: false };
     const who = id && me && await this.member(id, me);
     if (!who) return { success: false, message: 'Join the party first' };
-    const msg = await this.say(id, clean, { _id: me, username: who.username }, 'chat');
+    let ref: { id: string; w: number; h: number } | null = null;
+    if (photo) {
+      const saved = await this.imageModel.create({ partyId: id, mime: photo.mime, data: photo.data });
+      ref = { id: String(saved._id), w: photo.w, h: photo.h };
+    }
+    const msg = await this.say(id, clean, { _id: me, username: who.username }, 'chat', ref);
     return msg ? { success: true, seq: msg.seq } : { success: false };
+  }
+
+  // Like a message (a double tap), or take the like back.
+  async like(partyId: string, userId: string, seq: number, like: boolean) {
+    const id = oid(partyId), me = oid(userId);
+    const who = id && me && await this.member(id, me);
+    if (!who) return { success: false, message: 'Join the party first' };
+    const party = await this.partyModel.findByIdAndUpdate(id, { $inc: { likesRev: 1 } }, { new: true, timestamps: false }).select('likesRev');
+    if (!party) return { success: false, message: 'This party has ended' };
+    const res = await this.messageModel.updateOne(
+      { partyId: id, seq: Number(seq), kind: 'chat' },
+      { ...(like ? { $addToSet: { likes: String(me) } } : { $pull: { likes: String(me) } }), $set: { likesRev: party.likesRev } },
+    );
+    return { success: res.matchedCount > 0 };
+  }
+
+  async image(imageId: string) {
+    const id = oid(imageId);
+    return id ? this.imageModel.findById(id).lean() : null;
   }
 
   async signal(partyId: string, userId: string, body: { to: string; fromCall: string; toCall: string; kind: 'offer' | 'answer'; sdp: string }) {
@@ -251,6 +299,7 @@ export class PartyService {
     const who = id && me && await this.member(id, me);
     if (!who) return { success: true };
     await this.memberModel.deleteOne({ _id: who._id });
+    await this.partyModel.updateOne({ _id: id }, { leftAt: new Date() }, { timestamps: false });
     await this.say(id, `${who.username} left`);
     return { success: true };
   }

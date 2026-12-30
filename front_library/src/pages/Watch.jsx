@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { FiArrowLeft, FiCheck, FiChevronLeft, FiChevronRight, FiPlus, FiRotateCcw, FiShield, FiActivity, FiUsers, FiUserPlus, FiFastForward, FiMaximize, FiX, FiChevronsLeft, FiChevronsRight, FiZap, FiVideo, FiVideoOff, FiChevronDown, FiLock } from 'react-icons/fi'
+import { FiArrowLeft, FiCheck, FiChevronLeft, FiChevronRight, FiPlus, FiRotateCcw, FiShield, FiActivity, FiUsers, FiUserPlus, FiFastForward, FiMaximize, FiZap, FiVideo, FiVideoOff, FiChevronDown, FiLock, FiFilm, FiMessageSquare, FiRefreshCw, FiCrosshair, FiMinimize } from 'react-icons/fi'
 import { getOwnedTitle } from '../lib/api'
 import { createParty } from '../lib/social'
 import { getDetails, getSeason, img, toLibraryPayload } from '../lib/tmdb'
@@ -15,7 +15,8 @@ import ChoiceGroup from '../components/ui/ChoiceGroup'
 import Pressable from '../components/ui/Pressable'
 import Switch from '../components/ui/Switch'
 import EmptyState from '../components/EmptyState'
-import PartyPanel, { CallControls, Chat, FollowBar, SyncBar } from '../components/party/PartyPanel'
+import PartyPanel, { CallControls, FollowBar, SyncBar } from '../components/party/PartyPanel'
+import Chat from '../components/party/Chat'
 import CallStrip, { CallAudio } from '../components/party/CallStrip'
 import Countdown from '../components/party/Countdown'
 import InviteDialog from '../components/party/InviteDialog'
@@ -45,7 +46,14 @@ const COMMAND_ECHO = 2000       // ms during which play/pause events come from o
 const readCams = () => { try { return localStorage.getItem('party.floatingCams') !== '0' } catch { return true } }
 const readLoadLead = () => { try { const v = Number(localStorage.getItem('watch.loadLead')); return Number.isFinite(v) && v > 0 ? v : 3 } catch { return 3 } }
 const writeLoadLead = (v) => { try { localStorage.setItem('watch.loadLead', v.toFixed(1)) } catch { /* private mode */ } }
-const readSide = () => { try { return localStorage.getItem('party.side') !== '0' } catch { return true } }
+// What fullscreen shows beside the movie: nothing (faces float over it), the
+// cameras, or the chat. Remembered per browser.
+const VIEWS = [
+    { id: 'movie', label: 'Movie', icon: FiFilm, hint: 'Just the movie' },
+    { id: 'cams', label: 'Cameras', icon: FiVideo, hint: 'The movie and everyone\'s camera' },
+    { id: 'chat', label: 'Chat', icon: FiMessageSquare, hint: 'The movie and the chat' },
+]
+const readView = () => { try { const v = localStorage.getItem('party.view'); return VIEWS.some(x => x.id === v) ? v : 'cams' } catch { return 'cams' } }
 
 const today = () => new Date().toISOString().slice(0, 10)
 const isAfter = (a, b) => a.season > b.season || (a.season === b.season && a.episode > b.episode)
@@ -186,12 +194,12 @@ export default function Watch({ party, inviteOnOpen = false }) {
     const [panel, setPanel] = useState('party')
     const [autoplay, setAutoplay] = useState(undefined) // next load: true plays, false stays paused, undefined is the player's default
     const [exact, setExact] = useState(false) // send `start` even at 0:00, over the player's own saved spot
-    const [theater, setTheater] = useState(false) // fullscreen: player left, call and chat right
-    const [side, setSide] = useState(readSide)
+    const [theater, setTheater] = useState(false) // fullscreen: the player, with the view's panel beside it
+    const [view, setView] = useState(readView)
     const [stalled, setStalled] = useState(false) // a sync's autoplay didn't start this player
     const [lost, setLost] = useState(false) // a sync couldn't put this player on the spot (it opened elsewhere)
-    const [camsOpen, setCamsOpen] = useState(true) // the cameras section of the fullscreen panel
-    const [floatingCams, setFloatingCams] = useState(readCams) // cameras over the player while the panel is hidden
+    const [camsOpen, setCamsOpen] = useState(true) // the cameras section of the fullscreen chat
+    const [floatingCams, setFloatingCams] = useState(readCams) // faces over the player in the Movie view
     const [toasts, setToasts] = useState([]) // chat shown over the player while the panel is hidden
     const [unread, setUnread] = useState(0)
     const stageRef = useRef(null)
@@ -645,12 +653,12 @@ export default function Watch({ party, inviteOnOpen = false }) {
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
         setTheater(false)
     }
-    const toggleSide = () => setSide(on => { try { localStorage.setItem('party.side', on ? '0' : '1') } catch { /* private mode */ } return !on })
+    const pickView = (id) => { setView(id); try { localStorage.setItem('party.view', id) } catch { /* private mode */ } }
     const toggleFloatingCams = () => setFloatingCams(on => { try { localStorage.setItem('party.floatingCams', on ? '0' : '1') } catch { /* private mode */ } return !on })
 
-    // With the panel hidden in fullscreen, new chat shows briefly over the
-    // player and counts on the button that brings the panel back.
-    const chatHidden = theater && !side
+    // In fullscreen without the chat, new messages show briefly over the
+    // player and count on the Chat button.
+    const chatHidden = theater && view !== 'chat'
     const seenSeq = useRef(0)
     const lastChat = party?.messages[party.messages.length - 1]?.seq || 0
     useEffect(() => {
@@ -658,7 +666,7 @@ export default function Watch({ party, inviteOnOpen = false }) {
         const fresh = party.messages.filter(m => m.seq > seenSeq.current && m.kind === 'chat' && String(m.userId) !== String(party.myId))
         if (seenSeq.current && chatHidden && fresh.length) {
             setUnread(n => n + fresh.length)
-            setToasts(list => [...list, ...fresh.map(m => ({ seq: m.seq, name: m.username, text: m.text }))].slice(-3))
+            setToasts(list => [...list, ...fresh.map(m => ({ seq: m.seq, name: m.username, text: m.text || (m.image ? '📷 Photo' : '') }))].slice(-3))
             fresh.forEach(m => setTimeout(() => setToasts(list => list.filter(t => t.seq !== m.seq)), 6000))
         }
         seenSeq.current = lastChat
@@ -688,6 +696,7 @@ export default function Watch({ party, inviteOnOpen = false }) {
     const savedHere = resumePoint(doc, at)
     const epName = current && names[`${current.season}:${current.episode}`]
     const inCall = party ? party.members.filter(m => m.callId).length : 0
+    const call = party?.call
     // Under the player and in the fullscreen panel: the host and admins get
     // the sync buttons; everyone else sees who they follow.
     const syncControls = (compact) => party && (canControl
@@ -745,17 +754,35 @@ export default function Watch({ party, inviteOnOpen = false }) {
                                 <p className="rounded-xl bg-scrim/85 backdrop-blur px-4 py-2.5 text-[14px] text-on-scrim shadow-2xl">Your browser didn't let the player start by itself. Press play and it catches up.</p>
                             </div>
                         )}
-                        {chatHidden && (
+                        {theater && party && (
                             <div className="pointer-events-none absolute right-3 top-3 bottom-20 z-20 flex flex-col items-end gap-2">
-                                <div className="pointer-events-auto flex gap-2">
-                                    <span className="relative">
-                                        <IconButton variant="soft" icon={FiChevronsLeft} label={unread ? `Show call and chat, ${unread} new` : 'Show call and chat'} onClick={toggleSide} className="!bg-scrim/70 !text-on-scrim backdrop-blur" />
-                                        {unread > 0 && <span aria-hidden="true" className="pointer-events-none absolute -top-1 -right-1 grid place-items-center min-w-5 h-5 px-1 rounded-full bg-marquee text-marquee-ink text-[11px] font-semibold tnum">{unread > 9 ? '9+' : unread}</span>}
-                                    </span>
-                                    {inCall > 0 && <IconButton variant="soft" icon={floatingCams ? FiVideoOff : FiVideo} label={floatingCams ? 'Hide cameras' : 'Show cameras'} onClick={toggleFloatingCams} className="!bg-scrim/70 !text-on-scrim backdrop-blur" />}
-                                    <IconButton variant="soft" icon={FiX} label="Exit fullscreen" onClick={closeTheater} className="!bg-scrim/70 !text-on-scrim backdrop-blur" />
+                                <div className="pointer-events-auto flex items-center gap-1 rounded-full bg-scrim/75 backdrop-blur p-1 text-on-scrim shadow-xl opacity-80 hover:opacity-100 focus-within:opacity-100 transition-opacity" role="toolbar" aria-label="Fullscreen view">
+                                    {VIEWS.map(v => {
+                                        const on = view === v.id
+                                        const badge = v.id === 'chat' && unread > 0
+                                        return (
+                                            <Pressable
+                                                key={v.id}
+                                                onClick={() => pickView(v.id)}
+                                                aria-pressed={on}
+                                                title={v.hint}
+                                                aria-label={badge ? `${v.label}, ${unread} new` : v.label}
+                                                className={'relative inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[13px] font-semibold transition-colors ' + (on ? 'bg-on-scrim text-scrim' : 'hover:bg-on-scrim/15')}
+                                            >
+                                                <v.icon className="w-4 h-4" aria-hidden="true" />
+                                                <span className="hidden md:inline">{v.label}</span>
+                                                {badge && <span aria-hidden="true" className="grid place-items-center min-w-5 h-5 px-1 rounded-full bg-marquee text-marquee-ink text-[11px] tnum">{unread > 9 ? '9+' : unread}</span>}
+                                            </Pressable>
+                                        )
+                                    })}
+                                    <span className="w-px h-5 mx-0.5 bg-on-scrim/25" aria-hidden="true" />
+                                    {canControl
+                                        ? <IconButton icon={FiRefreshCw} label="Sync everyone to me" disabled={!(source.tracks && live?.time > 0)} onClick={() => party.syncTo(live.time + (Date.now() - party.local.current.advancedAt < 2500 ? 6 : 0))} className="!text-on-scrim hover:!bg-on-scrim/15" />
+                                        : <IconButton icon={FiCrosshair} label={party.leader ? `Resync to ${party.leader.username}` : 'Resync'} disabled={!party.leader} onClick={() => follow.current?.(true)} className="!text-on-scrim hover:!bg-on-scrim/15" />}
+                                    {view === 'movie' && inCall > 0 && <IconButton icon={floatingCams ? FiVideoOff : FiVideo} label={floatingCams ? 'Hide faces' : 'Show faces'} onClick={toggleFloatingCams} className="!text-on-scrim hover:!bg-on-scrim/15" />}
+                                    <IconButton icon={FiMinimize} label="Exit fullscreen" onClick={closeTheater} className="!text-on-scrim hover:!bg-on-scrim/15" />
                                 </div>
-                                {floatingCams && <div className="pointer-events-auto w-40 xl:w-48 min-h-0 overflow-y-auto no-scrollbar"><CallStrip party={party} stack /></div>}
+                                {view === 'movie' && floatingCams && <div className="pointer-events-auto w-40 xl:w-48 min-h-0 overflow-y-auto no-scrollbar"><CallStrip party={party} stack /></div>}
                             </div>
                         )}
                         {chatHidden && toasts.length > 0 && (
@@ -768,16 +795,22 @@ export default function Watch({ party, inviteOnOpen = false }) {
                             </ol>
                         )}
                     </div>
-                    {theater && side && (
-                        <aside className="flex flex-col gap-3 w-[340px] xl:w-[380px] max-w-[45vw] h-full min-h-0 p-3 bg-ink-800 border-l border-veil/[0.06]" aria-label="Call and chat">
-                            <div className="flex items-center gap-1">
-                                <p className="flex-1 min-w-0 text-sm font-medium text-bone truncate">{title}{current ? ` · ${formatEpisode(current)}` : ''}</p>
-                                <IconButton icon={FiChevronsRight} label="Hide call and chat" onClick={toggleSide} />
-                                <IconButton icon={FiX} label="Exit fullscreen" onClick={closeTheater} />
+                    {theater && party && view === 'cams' && (
+                        <aside className="flex flex-col gap-3 w-[clamp(260px,30vw,480px)] max-w-[42vw] h-full min-h-0 p-3 bg-black" aria-label="Cameras">
+                            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar flex flex-col">
+                                <div className="my-auto">
+                                    {call.active || inCall > 0
+                                        ? <CallStrip party={party} wall />
+                                        : <p className="px-4 text-center text-[14px] text-on-scrim/70">No one's on camera yet. Join the call to watch each other's reactions.</p>}
+                                </div>
                             </div>
-                            {syncControls(true)}
+                            <div className="rounded-2xl bg-ink-800 px-3"><CallControls party={party} /></div>
+                        </aside>
+                    )}
+                    {theater && party && view === 'chat' && (
+                        <aside className="flex flex-col gap-3 w-[340px] xl:w-[380px] max-w-[45vw] h-full min-h-0 p-3 bg-ink-800 border-l border-veil/[0.06]" aria-label="Call and chat">
                             {inCall > 0 && (
-                                <section aria-label="Cameras" className="flex flex-col min-h-0 max-h-[45%] shrink-0">
+                                <section aria-label="Cameras" className="flex flex-col min-h-0 max-h-[40%] shrink-0">
                                     <Button variant="ghost" size="sm" icon={camsOpen ? FiChevronDown : FiChevronRight} aria-expanded={camsOpen} className="self-start -ml-2" onClick={() => setCamsOpen(o => !o)}>
                                         Cameras <span className="tnum text-bone-dim">· {inCall}</span>
                                     </Button>

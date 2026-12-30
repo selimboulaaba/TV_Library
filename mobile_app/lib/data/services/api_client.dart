@@ -46,6 +46,9 @@ class ApiClient {
     }
   }
 
+  // The full address of a path, for images and links.
+  String url(String path) => _uri(path).toString();
+
   static const _json = {'Content-Type': 'application/json', 'Accept': 'application/json'};
 
   Future<dynamic> get(String path, {Map<String, String>? query, Duration? timeout}) =>

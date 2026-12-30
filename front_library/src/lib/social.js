@@ -22,7 +22,10 @@ export const getTitleFriends = (type, tmdbId) => http.get(`/social/${me()}/title
 export const createParty = (payload) => http.post('/parties', { ...payload, userId: me() }).then(data)
 export const syncParty = (id, body, signal) => http.post(`/parties/${id}/sync`, { ...body, userId: me() }, { signal, timeout: 8000 }).then(data)
 export const controlParty = (id, changes) => http.post(`/parties/${id}/control`, { ...changes, userId: me() }).then(data)
-export const sendPartyMessage = (id, text) => http.post(`/parties/${id}/message`, { userId: me(), text }).then(data)
+// `image`: { data (a data URL), w, h }, from shrinkImage in lib/images.
+export const sendPartyMessage = (id, text, image) => http.post(`/parties/${id}/message`, { userId: me(), text, image }, { timeout: 60000 }).then(data)
+export const likePartyMessage = (id, seq, like) => http.post(`/parties/${id}/like`, { userId: me(), seq, like }).then(data)
+export const partyImageUrl = (imageId) => `${import.meta.env.VITE_BACK_URL}/parties/images/${imageId}`
 export const sendPartySignal = (id, signal) => http.post(`/parties/${id}/signal`, { ...signal, userId: me() }).then(data)
 export const setPartyAdmin = (id, memberId, admin) => http.post(`/parties/${id}/admin`, { userId: me(), memberId, admin }).then(data)
 export const inviteToParty = (id, friendIds) => http.post(`/parties/${id}/invite`, { userId: me(), friendIds }).then(data)

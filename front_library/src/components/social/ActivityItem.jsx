@@ -22,14 +22,20 @@ function sentence(item) {
         case 'progress': return {
             before: <>watched <span className="text-bone tnum">{item.fromAt && item.fromAt !== item.pauseAt ? `${displayEpisode(item.fromAt)} to ${displayEpisode(item.pauseAt)}` : displayEpisode(item.pauseAt)}</span> of</>,
         }
-        case 'party': return { before: 'started a watch party for', after: item.pauseAt ? <span className="tnum">· {displayEpisode(item.pauseAt)}</span> : null }
+        case 'party': {
+            const ep = item.pauseAt ? <span className="tnum">· {displayEpisode(item.pauseAt)}</span> : null
+            if (item.live) return { before: 'is hosting a watch party for', after: ep }
+            const guests = item.guests || []
+            const withWho = guests.length ? <>with <span className="text-bone">{guests.length > 3 ? `${guests.slice(0, 3).join(', ')} and ${guests.length - 3} more` : guests.join(', ')}</span></> : null
+            return { before: 'watched', after: <>{ep}{ep && withWho ? ' ' : ''}{withWho}</> }
+        }
         default: return { before: 'updated' }
     }
 }
 
-// A party is worth joining for a few hours after it starts; the party page
-// says so if it has already ended.
-const isFresh = (item) => item.kind === 'party' && item.partyId && Date.now() - new Date(item.createdAt).getTime() < 6 * 3600 * 1000
+// The server marks a party `live` while someone is still in it; empty
+// parties close, so only live ones can be joined.
+const isJoinable = (item) => item.kind === 'party' && item.partyId && item.live
 
 // One line of a friend's activity: who, what, which title, when.
 export default function ActivityItem({ item, showUser = true }) {
@@ -57,7 +63,7 @@ export default function ActivityItem({ item, showUser = true }) {
                     {icon}
                     <span>{relativeTime(item.updatedAt || item.createdAt)}</span>
                 </p>
-                {isFresh(item) && (
+                {isJoinable(item) && (
                     <Button size="sm" variant="primary" icon={FiUsers} className="mt-2.5" to={`/party/${item.partyId}`}>Join the party</Button>
                 )}
             </div>

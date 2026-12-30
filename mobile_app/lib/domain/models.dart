@@ -177,6 +177,8 @@ class Activity {
         fromAt = _s(m['fromAt']),
         pauseAt = _s(m['pauseAt']),
         partyId = m['partyId'] == null ? null : _s(m['partyId']),
+        live = m['live'] == true,
+        guests = [for (final g in (m['guests'] as List? ?? [])) _s(g)],
         createdAt = _t(m['createdAt']),
         updatedAt = _t(m['updatedAt']),
         user = m['user'] == null ? null : PublicUser.fromJson(m['user']);
@@ -190,6 +192,8 @@ class Activity {
   final String fromAt;
   final String pauseAt;
   final String? partyId;
+  final bool live; // a party someone is still in: it can be joined
+  final List<String> guests; // who came to a party that has ended
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final PublicUser? user;
@@ -310,16 +314,33 @@ class PartyMember {
   final double age; // ms since their last heartbeat, by the database clock
 }
 
+// A photo in the chat, served by GET /parties/images/:id.
+class PartyImage {
+  PartyImage(Map<String, dynamic> m)
+      : id = _s(m['id']),
+        width = _d(m['w']) > 0 ? _d(m['w']) : 1,
+        height = _d(m['h']) > 0 ? _d(m['h']) : 1;
+  final String id;
+  final double width;
+  final double height;
+}
+
 class PartyMessage {
   PartyMessage(Map<String, dynamic> m)
       : seq = _i(m['seq']),
         userId = _s(m['userId']),
         username = _s(m['username']),
         kind = _s(m['kind']),
-        text = _s(m['text']);
+        text = _s(m['text']),
+        image = _m(m['image']) == null ? null : PartyImage(_m(m['image'])!),
+        likes = [for (final l in (m['likes'] as List? ?? [])) _s(l)],
+        createdAt = (_t(m['createdAt']) ?? DateTime.now()).toLocal();
   final int seq;
   final String userId;
   final String username;
   final String kind;
   final String text;
+  final PartyImage? image;
+  List<String> likes; // user ids; changes as people like it
+  final DateTime createdAt;
 }

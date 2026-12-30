@@ -53,10 +53,19 @@ class SocialRepository {
     return res is Map && res['success'] == true;
   }
 
-  Future<bool> sayInParty(String id, String text) async {
-    final res = await _api.post('/parties/$id/message', {'userId': me, 'text': text});
+  // `image`: {data: a data URL, w, h}. Null when it worked, else the reason.
+  Future<String?> sayInParty(String id, String text, {Map<String, dynamic>? image}) async {
+    final res = await _api.post('/parties/$id/message', {'userId': me, 'text': text, 'image': ?image}, const Duration(seconds: 60));
+    if (res is Map && res['success'] == true) return null;
+    return res is Map ? '${res['message'] ?? ''}' : '';
+  }
+
+  Future<bool> likeMessage(String id, int seq, bool like) async {
+    final res = await _api.post('/parties/$id/like', {'userId': me, 'seq': seq, 'like': like});
     return res is Map && res['success'] == true;
   }
+
+  String imageUrl(String imageId) => _api.url('/parties/images/$imageId');
 
   Future<void> signal(String id, Map<String, dynamic> signal) => _api.post('/parties/$id/signal', {...signal, 'userId': me});
 

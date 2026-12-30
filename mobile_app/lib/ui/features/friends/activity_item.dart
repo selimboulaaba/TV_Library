@@ -27,7 +27,9 @@ class ActivityItem extends StatelessWidget {
     final strong = TextStyle(fontWeight: FontWeight.w700, color: c.bone);
     final user = item.user;
     final status = TitleStatus.from(item.status);
-    final fresh = item.kind == 'party' && item.partyId != null && item.createdAt != null && DateTime.now().difference(item.createdAt!) < const Duration(hours: 6);
+    // Empty parties close, so the server marks the ones still going.
+    final joinable = item.kind == 'party' && item.partyId != null && item.live;
+    final guests = item.guests.length > 3 ? '${item.guests.take(3).join(', ')} and ${item.guests.length - 3} more' : item.guests.join(', ');
 
     final spans = <InlineSpan>[
       if (showUser && user != null) TextSpan(text: '${user.username} ', style: strong),
@@ -44,9 +46,10 @@ class ActivityItem extends StatelessWidget {
             TextSpan(text: item.title, style: strong),
           ],
         'party' => [
-            const TextSpan(text: 'started a watch party for '),
+            TextSpan(text: joinable ? 'is hosting a watch party for ' : 'watched '),
             TextSpan(text: item.title, style: strong),
             if (item.pauseAt.isNotEmpty) TextSpan(text: ' · ${displayEpisode(item.pauseAt)}'),
+            if (!joinable && guests.isNotEmpty) ...[const TextSpan(text: ' with '), TextSpan(text: guests, style: TextStyle(color: c.bone))],
           ],
         _ => [const TextSpan(text: 'updated '), TextSpan(text: item.title, style: strong)],
       },
@@ -71,7 +74,7 @@ class ActivityItem extends StatelessWidget {
               const SizedBox(width: 6),
               Text(relativeTime(item.updatedAt ?? item.createdAt), style: TextStyle(fontSize: 12.5, color: c.boneDim)),
             ]),
-            if (fresh) ...[
+            if (joinable) ...[
               const SizedBox(height: 8),
               FilledButton.icon(
                 style: FilledButton.styleFrom(minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 14)),
